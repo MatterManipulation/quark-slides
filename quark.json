@@ -1,0 +1,42 @@
+{
+  "id": "slides",
+  "title": "Slides",
+  "version": "0.1.0",
+  "kit": "2026.11.30.14",
+  "description": "Decks you and your agents make, in PowerPoint’s format.",
+  "window": {
+    "width": 1180,
+    "height": 820
+  },
+  "files": [
+    "packaged/harfbuzz.wasm",
+    "packaged/Caladea-Bold.ttf",
+    "packaged/Caladea-BoldItalic.ttf",
+    "packaged/Caladea-Italic.ttf",
+    "packaged/Caladea-Regular.ttf",
+    "packaged/Carlito-Bold.ttf",
+    "packaged/Carlito-BoldItalic.ttf",
+    "packaged/Carlito-Italic.ttf",
+    "packaged/Carlito-Regular.ttf",
+    "packaged/LiberationMono-Bold.ttf",
+    "packaged/LiberationMono-BoldItalic.ttf",
+    "packaged/LiberationMono-Italic.ttf",
+    "packaged/LiberationMono-Regular.ttf",
+    "packaged/LiberationSans-Bold.ttf",
+    "packaged/LiberationSans-BoldItalic.ttf",
+    "packaged/LiberationSans-Italic.ttf",
+    "packaged/LiberationSans-Regular.ttf",
+    "packaged/LiberationSerif-Bold.ttf",
+    "packaged/LiberationSerif-BoldItalic.ttf",
+    "packaged/LiberationSerif-Italic.ttf",
+    "packaged/LiberationSerif-Regular.ttf",
+    "packaged/Selawik-Bold.ttf",
+    "packaged/Selawik-Regular.ttf",
+    "packaged/TeXGyreAdventor-Bold.otf",
+    "packaged/TeXGyreAdventor-BoldItalic.otf",
+    "packaged/TeXGyreAdventor-Italic.otf",
+    "packaged/TeXGyreAdventor-Regular.otf",
+    "assets/blank.pptx",
+    "THIRD-PARTY-NOTICES.md"
+  ]
+}

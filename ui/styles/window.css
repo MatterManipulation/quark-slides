@@ -1,0 +1,1461 @@
+/* Slides' window: a quiet studio around a lit stage. The slide is the only bright thing; the
+   rest is Matter's chrome in its roles and type. Colours are Matter's roles only. */
+
+/* ━━ The engine's on-slide controls, in Matter's roles ━━ */
+/* A version compared beside the slide takes the same edge and shadow. */
+.slides-stage,
+.slides-compare {
+  --doc-primary: var(--matter-accent);
+  --doc-on-primary: var(--matter-on-accent);
+  --doc-accent: var(--matter-accent);
+  --doc-surface: var(--matter-raised);
+  --doc-bg: var(--matter-sunken);
+  --doc-bg-hover: color-mix(in srgb, var(--matter-text) 8%, transparent);
+  --doc-text: var(--matter-text);
+  --doc-text-muted: var(--matter-text-secondary);
+  --doc-border: var(--matter-border);
+  --doc-border-dark: var(--matter-border);
+  --doc-shadow: var(--matter-shadow-color);
+  --doc-card-shadow: 0 1px 3px color-mix(in srgb, var(--matter-shadow-color) 40%, transparent);
+  --doc-selection: color-mix(in srgb, var(--matter-accent) 28%, transparent);
+  --doc-selection-mark: var(--matter-accent);
+  --doc-selection-halo: var(--matter-raised);
+  --doc-caret: var(--matter-text-strong);
+  --doc-slide-caret: var(--matter-text-strong);
+  --doc-smart-guide: var(--matter-hue-2);
+  --doc-success: var(--matter-ok);
+  --doc-cell-selection: color-mix(in srgb, var(--matter-accent) 14%, transparent);
+  --doc-cell-selection-edge: var(--matter-accent);
+  --doc-review-author-0: var(--matter-accent);
+  --doc-review-author-current: var(--matter-accent);
+  --doc-review-avatar-ink: var(--matter-on-accent);
+  --doc-page-bg-rendered: transparent;
+  --doc-slide-edge: transparent;
+  --doc-slide-padding: 28px;
+}
+
+/* ━━ The decks ━━ */
+.slides-decks {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  container: slides-decks / size;
+}
+.slides-decks-body {
+  --matter-computer-inset: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 18px 24px 32px;
+}
+.slides-decks-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+}
+.slides-decks-ways {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.slides-decks-title {
+  flex: 1;
+  margin: 0;
+  color: var(--matter-text-strong);
+  font-family: var(--matter-font-display);
+  font-size: 18px;
+  font-weight: 600;
+}
+.slides-decks-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-height: 60dvh;
+  color: var(--matter-text-secondary);
+}
+.slides-decks-none {
+  padding: 4px 4px 12px;
+}
+.slides-deck-grid {
+  display: grid;
+  /* The columns share the row, so the covers' edge meets the head's buttons'. */
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 22px 18px;
+  margin: 0;
+  padding: 0 0 8px;
+  list-style: none;
+}
+/* A short room (a phone on its side): smaller covers, more to a row, so more decks are in
+   sight at once. */
+@container slides-decks (max-height: 520px) and (min-aspect-ratio: 1 / 1) {
+  .slides-decks-body {
+    padding: 10px 16px 20px;
+  }
+  .slides-deck-grid {
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    gap: 16px 14px;
+  }
+}
+.slides-deck-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.slides-deck-open {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: var(--matter-radius-small);
+  background: none;
+  cursor: pointer;
+}
+.slides-deck-open:focus-visible {
+  outline: 2px solid var(--matter-accent);
+  outline-offset: 3px;
+}
+.slides-cover {
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--matter-radius-small);
+  background: var(--matter-sunken);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--matter-text) 7%, transparent),
+    0 6px 18px -10px var(--matter-shadow-color);
+  transition:
+    box-shadow var(--matter-motion-quick) var(--matter-ease-out),
+    transform var(--matter-motion-quick) var(--matter-ease-out);
+}
+.slides-cover > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.slides-cover[data-empty] {
+  background: color-mix(in srgb, var(--matter-sunken) 60%, var(--matter-window));
+}
+.slides-deck-open:hover .slides-cover {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--matter-accent) 45%, transparent),
+    0 10px 26px -12px var(--matter-shadow-color);
+}
+.slides-deck-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "name more" "meta more";
+  align-items: start;
+  column-gap: 6px;
+  row-gap: 2px;
+  min-width: 0;
+  padding: 0 2px;
+}
+.slides-deck-line > :first-child {
+  grid-area: name;
+}
+.slides-deck-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--matter-text-strong);
+  font: inherit;
+  font-weight: 560;
+  line-height: 1.3;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.slides-deck-rename {
+  flex: 1;
+}
+.slides-deck-meta {
+  grid-area: meta;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--matter-text-faint);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.slides-deck-waiting {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--matter-accent);
+}
+.slides-deck-more {
+  grid-area: more;
+  align-self: start;
+  opacity: 0;
+}
+.slides-deck-card:hover .slides-deck-more,
+.slides-deck-card:focus-within .slides-deck-more,
+.slides-deck-card[data-menu] .slides-deck-more {
+  opacity: 1;
+}
+.slides-glyph-12 {
+  width: 12px;
+  height: 12px;
+}
+
+/* A deck dragged over the window: the window's room, covered whole, says where it goes. Glass
+   makes a view's window colour clear, so it fills with the solid one: nothing shows through. */
+.slides-drop {
+  position: fixed;
+  inset: 8px;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed color-mix(in srgb, var(--matter-accent) 70%, transparent);
+  border-radius: var(--matter-radius);
+  background: var(--matter-solid-window, var(--matter-raised));
+  color: var(--matter-text-strong);
+  pointer-events: none;
+}
+.slides-drop > span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+}
+.slides-drop svg {
+  width: 28px;
+  height: 28px;
+  color: var(--matter-accent);
+}
+/* A failure the person can put away: its line, then its close. */
+.slides-dismissable {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ━━ A deck ━━ */
+.slides-gone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 100%;
+}
+.slides-desk {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.slides-top {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 40px;
+  padding: 4px 10px 4px 14px;
+}
+.slides-top-name {
+  min-width: 0;
+  max-width: 46ch;
+  overflow: hidden;
+  padding: 3px 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: var(--matter-radius-small);
+  background: none;
+  color: var(--matter-text-strong);
+  font: inherit;
+  font-family: var(--matter-font-display);
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: text;
+}
+.slides-top-name:hover {
+  background: color-mix(in srgb, var(--matter-text) 6%, transparent);
+}
+.slides-top-rename {
+  max-width: 46ch;
+}
+.slides-top-gap {
+  flex: 1;
+}
+.slides-top-rule,
+.slides-format-rule {
+  width: 1px;
+  height: 16px;
+  margin: 0 6px;
+  background: var(--matter-border-subtle);
+}
+.slides-said-line {
+  min-height: 24px;
+}
+.slides-said {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  padding: 0 14px 4px;
+  color: var(--matter-text-secondary);
+  font-size: 12px;
+}
+
+.slides-room {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  gap: 12px;
+  margin: 0 12px;
+  border-radius: var(--matter-radius);
+  background: var(--matter-sunken);
+  box-shadow: inset 0 1px 3px color-mix(in srgb, var(--matter-shadow-color) 30%, transparent);
+}
+/* A deck with no slide: one line and its way out, where the slide would be. */
+.slides-room-empty {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--matter-text-secondary);
+}
+.slides-room[data-comparing] {
+  padding-left: 12px;
+}
+.slides-stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.slides-surface {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  outline: none;
+}
+/* Fitted, the slide is all there is to see: nothing scrolls, whatever lies off its edges. */
+.slides-surface[data-fit] {
+  overflow: hidden;
+}
+/* What a deck places past the slide's edges isn't drawn, as in a slide show. */
+.slides-surface .pptx-surface__slide {
+  overflow: hidden;
+}
+/* The slide, lit: a soft shadow under it, whatever its own colours. */
+.slides-surface .pptx-surface__slide {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--matter-text) 6%, transparent),
+    0 18px 40px -20px var(--matter-shadow-color),
+    0 4px 12px -6px var(--matter-shadow-color);
+}
+.slides-surface[data-drawing] {
+  cursor: crosshair;
+}
+.slides-over {
+  position: absolute;
+  pointer-events: none;
+}
+.slides-over > * {
+  pointer-events: auto;
+}
+
+/* Comment pins: small accent dots beside what they're on, growing under the pointer. */
+.slides-pin {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  padding: 0;
+  border: 2px solid var(--matter-raised);
+  border-radius: 50%;
+  background: var(--matter-accent);
+  box-shadow: 0 1px 3px var(--matter-shadow-color);
+  cursor: pointer;
+  transition: transform var(--matter-motion-quick) var(--matter-ease-out);
+}
+.slides-pin:hover,
+.slides-pin:focus-visible,
+.slides-pin[data-picked] {
+  transform: scale(1.6);
+}
+.slides-pin:focus-visible {
+  outline: 2px solid var(--matter-accent);
+  outline-offset: 2px;
+}
+.slides-pin-region {
+  position: absolute;
+  border: 1.5px solid var(--matter-accent);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--matter-accent) 10%, transparent);
+  pointer-events: none;
+}
+.slides-pin-region[data-marked] {
+  border-style: dashed;
+}
+.slides-drawer {
+  position: absolute;
+  inset: 0;
+  cursor: crosshair;
+  touch-action: none;
+}
+.slides-drawn {
+  position: absolute;
+  border: 1.5px dashed var(--matter-accent);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--matter-accent) 8%, transparent);
+}
+
+/* The format bar, floating over the selection. */
+.slides-format {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 3px;
+  border-radius: var(--matter-radius-small);
+  background: var(--matter-raised);
+  box-shadow:
+    0 0 0 1px var(--matter-border-subtle),
+    0 8px 24px -10px var(--matter-shadow-color);
+  transform: translateY(-100%);
+  white-space: nowrap;
+}
+.slides-format[data-below] {
+  transform: none;
+}
+.slides-format-size {
+  min-width: 2.4em;
+  color: var(--matter-text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.slides-colour-at {
+  position: relative;
+}
+.slides-colours {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px;
+  border-radius: var(--matter-radius-small);
+  background: var(--matter-raised);
+  box-shadow:
+    0 0 0 1px var(--matter-border-subtle),
+    0 10px 28px -12px var(--matter-shadow-color);
+}
+.slides-colour-row {
+  display: flex;
+  gap: 3px;
+}
+.slides-colour {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--matter-text) 14%, transparent);
+  cursor: pointer;
+}
+.slides-colour:hover,
+.slides-colour[data-chosen] {
+  outline: 2px solid var(--matter-accent);
+  outline-offset: 1px;
+}
+.slides-colour-none {
+  color: var(--matter-text-secondary);
+  font-size: 12px;
+}
+
+.slides-zoom {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--matter-radius-pill);
+  background: color-mix(in srgb, var(--matter-raised) 88%, transparent);
+  box-shadow: 0 0 0 1px var(--matter-border-subtle);
+  opacity: 0.7;
+  transition: opacity var(--matter-motion-quick) var(--matter-ease-out);
+}
+.slides-zoom:hover,
+.slides-zoom:focus-within {
+  opacity: 1;
+}
+.slides-zoom-level {
+  min-width: 48px;
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A kept version beside the slide. */
+/* A kept version beside the slide shown: the same room, fit, edge and shadow as the stage's
+   slide, so the two are one size; each named right above it. Narrow, one above the other. */
+.slides-room[data-comparing] {
+  padding-left: 0;
+}
+.slides-compare {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: var(--doc-slide-padding, 28px);
+  container-type: size;
+}
+.slides-compare-state {
+  margin: auto;
+}
+.slides-compare-fit {
+  position: relative;
+  width: min(100cqw, 100cqh * var(--slides-ratio));
+  aspect-ratio: var(--slides-ratio);
+  margin: auto;
+  box-shadow:
+    0 0 0 1px var(--doc-slide-edge),
+    var(--doc-card-shadow);
+}
+.slides-compare-label,
+.slides-room[data-comparing] .pptx-surface__stage::before {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  padding-bottom: 6px;
+  color: var(--matter-text-secondary);
+  font-size: 12px;
+  line-height: 1;
+}
+.slides-room[data-comparing] .pptx-surface__stage::before {
+  content: "Now";
+}
+.slides-compare-slide {
+  width: 100%;
+  height: 100%;
+}
+/* In a narrow room the two stack, each the room's width: neither shrinks to sit beside the
+   other. The room's own shape decides, whatever takes the rest of the window. */
+.slides-room {
+  container: slides-room / size;
+}
+/* Two 16:9 slides are larger stacked than side by side in a room narrower than 16:9. */
+@container slides-room (max-aspect-ratio: 16 / 9) {
+  .slides-room[data-comparing] .slides-pair {
+    flex-direction: column;
+    gap: 0;
+  }
+}
+/* Comparing, each slide keeps room above it for its name, a phone's tight padding too. */
+.slides-room[data-comparing] :is(.slides-stage, .slides-compare) {
+  --doc-slide-padding: 26px;
+}
+/* The slide, and a version beside it while comparing. */
+.slides-pair {
+  display: flex;
+  flex: 1;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Hand to agent, and a deck handed: its state in words, then Take back. On small rooms,
+   an icon button with a small state mark and its words in a popover. */
+.slides-handoff {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.slides-handoff[data-compact] {
+  position: relative;
+  flex: none;
+}
+.slides-handoff-btn {
+  position: relative;
+  display: inline-flex;
+}
+.slides-handoff-mark {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--matter-window);
+  pointer-events: none;
+}
+.slides-handoff-mark[data-state="active"] {
+  background: var(--matter-accent);
+}
+.slides-handoff-mark[data-state="warn"] {
+  background: var(--matter-warn);
+}
+.slides-handoff-mark[data-state="danger"] {
+  background: var(--matter-danger);
+}
+.slides-handoff-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(260px, calc(100vw - 24px));
+  padding: 10px 12px;
+  border-radius: var(--matter-radius);
+  background: var(--matter-raised);
+  box-shadow:
+    0 0 0 1px var(--matter-border-subtle),
+    var(--matter-shadow-over);
+}
+.slides-handoff-detail {
+  margin: 0;
+  color: var(--matter-text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.slides-handoff-acts {
+  display: flex;
+  justify-content: flex-end;
+}
+.slides-handoff-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--matter-text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* Speaker notes, under the slide. */
+.slides-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 12px 10px;
+}
+.slides-notes-head {
+  display: flex;
+}
+.slides-notes-toggle {
+  gap: 4px;
+  color: var(--matter-text-secondary);
+}
+.slides-notes-field {
+  height: 84px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.slides-notes-said {
+  margin: 0;
+  color: var(--matter-text-secondary);
+  font-size: 12px;
+}
+
+/* ━━ The slide list ━━ */
+.slides-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  overflow-y: auto;
+  padding: 12px 10px 24px 6px;
+  list-style: none;
+}
+.slides-list[data-strip] {
+  flex-direction: row;
+  gap: 8px;
+  height: auto;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 6px 12px 10px;
+  scroll-snap-type: x proximity;
+}
+.slides-list-item {
+  position: relative;
+}
+/* The current slide's menu: over its picture's top right, quiet until reached for. */
+.slides-list-item .slides-list-more {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: color-mix(in srgb, var(--matter-raised) 90%, transparent);
+  box-shadow: 0 0 0 1px var(--matter-border-subtle);
+  opacity: 0;
+}
+.slides-list-item:hover .slides-list-more,
+.slides-list-item .slides-list-more:focus-visible,
+.slides-list-item .slides-list-more[aria-expanded="true"] {
+  opacity: 1;
+}
+@media (hover: none) {
+  .slides-list-item .slides-list-more {
+    opacity: 1;
+  }
+}
+.slides-list-item[data-drop-before]::before,
+.slides-list-item[data-drop-after]::after {
+  content: "";
+  position: absolute;
+  left: 22px;
+  right: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--matter-accent);
+}
+.slides-list-item[data-drop-before]::before {
+  top: -4px;
+}
+.slides-list-item[data-drop-after]::after {
+  bottom: -4px;
+}
+.slides-list-slide {
+  position: relative;
+  display: grid;
+  grid-template-columns: 16px 1fr;
+  align-items: start;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--matter-text-faint);
+  font: inherit;
+  cursor: pointer;
+}
+.slides-list-number {
+  padding-top: 2px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.slides-list[data-strip] .slides-list-slide {
+  grid-template-columns: 1fr;
+  width: 112px;
+  scroll-snap-align: center;
+}
+.slides-list[data-strip] .slides-list-number {
+  display: none;
+}
+.slides-thumb {
+  display: block;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--matter-sunken);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--matter-text) 8%, transparent);
+  transition: box-shadow var(--matter-motion-quick) var(--matter-ease-out);
+}
+.slides-thumb > svg,
+.slides-thumb > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.slides-thumb[data-hidden] {
+  opacity: 0.45;
+}
+.slides-list-slide:hover .slides-thumb {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--matter-text) 22%, transparent);
+}
+.slides-list-slide[aria-pressed="true"] .slides-thumb {
+  box-shadow:
+    0 0 0 1.5px var(--matter-accent),
+    0 0 0 4px color-mix(in srgb, var(--matter-accent) 22%, transparent);
+}
+.slides-list-slide[aria-current="true"] {
+  color: var(--matter-text);
+}
+.slides-list-slide[aria-current="true"] .slides-thumb {
+  box-shadow: 0 0 0 1.5px var(--matter-accent);
+}
+.slides-list-slide:focus-visible {
+  outline: none;
+}
+.slides-list-slide:focus-visible .slides-thumb {
+  box-shadow:
+    0 0 0 1.5px var(--matter-accent),
+    0 0 0 4px color-mix(in srgb, var(--matter-accent) 25%, transparent);
+}
+.slides-list-slide[data-dragging] {
+  opacity: 0.4;
+}
+/* A slide an agent just changed: its picture glows once. */
+.slides-list-slide[data-arrived] .slides-thumb {
+  animation: slides-arrived var(--matter-motion-move) var(--matter-ease-out) 2;
+}
+@keyframes slides-arrived {
+  from {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--matter-accent) 50%, transparent);
+  }
+}
+.slides-list-marks {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+}
+.slides-list-marks > * {
+  pointer-events: auto;
+}
+.slides-list-changed {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--matter-accent);
+  box-shadow: 0 0 0 1.5px var(--matter-raised);
+}
+.slides-list-comments {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 4px;
+  border-radius: var(--matter-radius-pill);
+  background: var(--matter-raised);
+  color: var(--matter-accent);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 1px var(--matter-border-subtle);
+}
+.slides-strip {
+  border-top: 1px solid var(--matter-border-subtle);
+}
+/* In the strip the current slide's menu stands beside its picture, never over it. */
+.slides-list[data-strip] .slides-list-item {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.slides-list[data-strip] .slides-list-item .slides-list-more {
+  position: static;
+  flex: none;
+  background: none;
+  box-shadow: none;
+  opacity: 1;
+}
+
+/* ━━ A narrow window ━━ */
+.slides-workspace {
+  height: 100%;
+  min-height: 0;
+}
+.slides-narrow {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.slides-narrow > .slides-desk {
+  flex: 1 1 0;
+  height: auto;
+}
+/* While the sheet is open, the slide keeps the room: the strip and the notes step aside. */
+.slides-narrow[data-sheet] :is(.slides-strip, .slides-notes) {
+  display: none;
+}
+/* Comments and versions under the slide, which keeps the room above fitted and in sight: a
+   region being commented on stays drawn while the comment is written. */
+.slides-sheet {
+  flex: 0 0 auto;
+  height: min(40%, 380px);
+  min-height: 220px;
+  border-top: 1px solid var(--matter-border-subtle);
+  border-radius: var(--matter-radius-large) var(--matter-radius-large) 0 0;
+  background: var(--matter-raised);
+  box-shadow: var(--matter-shadow-over);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* ━━ A short window: the slides a rail beside the slide, which has all the height ━━ */
+.slides-railed {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+}
+.slides-rail {
+  flex: none;
+  width: 92px;
+  min-height: 0;
+  border-right: 1px solid var(--matter-border-subtle);
+}
+.slides-railed > .slides-desk {
+  flex: 1 1 0;
+  min-width: 0;
+  height: auto;
+}
+.slides-list[data-rail] {
+  padding: 8px 8px 16px 4px;
+}
+.slides-list[data-rail] .slides-list-slide {
+  grid-template-columns: 16px 1fr;
+  gap: 4px;
+}
+.slides-list[data-rail] .slides-list-number {
+  padding-top: 1px;
+  font-size: 10px;
+}
+.slides-list[data-rail] .slides-list-marks {
+  right: 2px;
+  bottom: 2px;
+}
+/* The current slide's menu is a small dot under its number, clear of the picture; a finger's
+   reach around it. */
+.slides-list[data-rail] .slides-list-item .slides-list-more {
+  top: 17px;
+  right: auto;
+  left: 0;
+  background: color-mix(in srgb, var(--matter-raised) 92%, transparent);
+  box-shadow: 0 0 0 1px var(--matter-border-subtle);
+  width: 16px;
+  min-width: 0;
+  height: 16px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+}
+.slides-list[data-rail] .slides-list-item .slides-list-more::after {
+  content: "";
+  position: absolute;
+  inset: -12px;
+}
+/* The deck's row, one short line: the name gives way first. */
+.slides-top[data-compact] {
+  gap: 0;
+  min-height: 0;
+  padding: 2px 4px 2px 12px;
+  container: slides-top / inline-size;
+}
+/* Too short a line for a name worth reading (a panel open beside the slide): its acts keep the
+   line, and the name stays in the window's title. */
+@container slides-top (max-width: 360px) {
+  .slides-top-name {
+    display: none;
+  }
+}
+.slides-top[data-compact] .slides-top-name {
+  flex: 0 1 auto;
+  font-size: 14px;
+}
+.slides-top[data-compact] .slides-top-rule {
+  flex: none;
+  margin: 0 4px;
+}
+/* A panel open, or marking a part: its glyph in the accent; over a glyph button's hover too,
+   which a finger's tap leaves behind. */
+.slides-desk .slides-top .slides-top-toggle.slides-top-toggle[aria-pressed="true"] {
+  color: var(--matter-accent);
+}
+.slides-top[data-compact] .slides-zoom-level {
+  min-width: 44px;
+  padding: 0 2px;
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+  font-variant-numeric: tabular-nums;
+}
+/* What is said takes no row there: it lies over the top of the stage while it lasts. */
+.slides-railed .slides-said-line {
+  position: relative;
+  z-index: 3;
+  height: 0;
+  min-height: 0;
+}
+.slides-railed .slides-said {
+  position: absolute;
+  top: 4px;
+  left: 12px;
+  max-width: calc(100% - 24px);
+  padding: 4px 10px;
+  border-radius: var(--matter-radius);
+  background: var(--matter-raised);
+  box-shadow: var(--matter-shadow-over);
+}
+.slides-railed .slides-room {
+  margin: 0 6px 6px;
+}
+.slides-railed .slides-stage {
+  --doc-slide-padding: 10px;
+}
+/* Notes, comments and versions beside the slide, on the window's ground past one quiet line. */
+.slides-railed > .slides-sheet {
+  flex: none;
+  width: clamp(240px, 33%, 320px);
+  height: auto;
+  min-height: 0;
+  border-top: 0;
+  border-left: 1px solid var(--matter-border-subtle);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  padding-bottom: 0;
+}
+/* Speaker notes as a panel: its title names them, and the field takes its height. */
+.slides-panel-title {
+  flex: 1;
+  margin: 0;
+  color: var(--matter-text-strong);
+  font-size: 13px;
+  font-weight: 600;
+}
+.slides-panel .slides-notes {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+}
+.slides-panel .slides-notes-head {
+  display: none;
+}
+.slides-panel .slides-notes-field {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+
+/* ━━ Comments and versions ━━ */
+.slides-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 12px 24px;
+}
+.slides-panel-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.slides-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.slides-panel-count {
+  flex: 1;
+  color: var(--matter-text-secondary);
+  font-size: 12px;
+}
+.slides-panel-empty {
+  padding: 18px 4px;
+  color: var(--matter-text-secondary);
+  line-height: 1.5;
+}
+.slides-comment-list,
+.slides-version-list,
+.slides-replies {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.slides-comment {
+  border-radius: var(--matter-radius-small);
+}
+.slides-comment[data-picked] {
+  background: color-mix(in srgb, var(--matter-text) 5%, transparent);
+}
+.slides-comment[data-resolved] {
+  opacity: 0.6;
+}
+.slides-comment-open {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--matter-radius-small);
+  background: none;
+  color: var(--matter-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.slides-comment-open:hover {
+  background: color-mix(in srgb, var(--matter-text) 4%, transparent);
+}
+.slides-comment-where,
+.slides-comment-by {
+  color: var(--matter-text-faint);
+  font-size: 11px;
+}
+.slides-comment-body {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  line-height: 1.45;
+}
+.slides-comment-gluons {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 10px 6px;
+  padding: 0;
+  list-style: none;
+}
+.slides-comment-gluon-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  min-height: 24px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--matter-radius-small);
+  background: none;
+  color: var(--matter-text);
+  font: inherit;
+  font-size: 12px;
+  text-align: start;
+  cursor: pointer;
+}
+.slides-comment-gluon-head:hover {
+  background: color-mix(in srgb, var(--matter-text) 4%, transparent);
+}
+.slides-comment-gluon-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.slides-comment-gluon-quark {
+  flex-shrink: 0;
+  color: var(--matter-text-faint);
+  font-size: 11px;
+}
+@media (pointer: coarse) {
+  .slides-comment-gluon-head {
+    min-height: 40px;
+  }
+}
+.slides-replies {
+  margin: 0 10px 6px 18px;
+  padding-left: 10px;
+  border-left: 1px solid var(--matter-border-subtle);
+}
+.slides-reply {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0;
+}
+.slides-comment-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 10px;
+}
+.slides-resolved-toggle {
+  align-self: flex-start;
+}
+.slides-writing {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+.slides-writing-label {
+  color: var(--matter-text-secondary);
+  font-size: 12px;
+}
+.slides-writing-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.slides-keep {
+  display: flex;
+  gap: 6px;
+}
+.slides-keep > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.slides-version {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--matter-radius-small);
+}
+.slides-version[data-comparing] {
+  background: color-mix(in srgb, var(--matter-text) 5%, transparent);
+}
+.slides-version-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.slides-version-n {
+  color: var(--matter-text-faint);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.slides-version-why {
+  overflow-wrap: anywhere;
+}
+.slides-version-meta {
+  color: var(--matter-text-faint);
+  font-size: 11px;
+}
+.slides-version-acts {
+  display: flex;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+/* ━━ The slide show ━━ */
+.slides-show {
+  position: relative;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: stretch;
+  height: 100%;
+  background: var(--matter-shadow-color);
+  color: var(--matter-on-accent);
+  user-select: none;
+  touch-action: pan-y;
+}
+.slides-show-tap {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+/* The slide takes its box and is fitted inside it: the box, never the picture, sets the size,
+   so a short window shows the whole slide. */
+.slides-painted {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+.slides-painted > svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+.slides-show-bar {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 4px 4px 12px;
+  border-radius: var(--matter-radius-pill);
+  background: color-mix(in srgb, var(--matter-raised) 80%, transparent);
+  color: var(--matter-text);
+  opacity: 0.4;
+  transition: opacity var(--matter-motion-quick) var(--matter-ease-out);
+}
+/* The bar's acts are words on the pill, its curve their own: no box inside it. */
+.slides-show-bar .slides-show-act {
+  border-color: transparent;
+  border-radius: var(--matter-radius-pill);
+  background: transparent;
+  box-shadow: none;
+}
+.slides-show-bar .slides-show-act:hover {
+  background: var(--matter-hover);
+}
+.slides-show-bar:hover,
+.slides-show-bar:focus-within {
+  opacity: 1;
+}
+.slides-show-count {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.slides-presenter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 32%);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 16px;
+  height: 100%;
+  padding: 16px;
+  background: var(--matter-sunken);
+  container: slides-presenter / size;
+}
+.slides-presenter-now {
+  min-height: 0;
+  cursor: pointer;
+  user-select: none;
+  touch-action: pan-y;
+}
+.slides-presenter-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+.slides-presenter-next {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.slides-presenter-next .slides-painted {
+  aspect-ratio: 16 / 9;
+  height: auto;
+  opacity: 0.85;
+}
+.slides-presenter-label,
+.slides-presenter-quiet {
+  color: var(--matter-text-secondary);
+  font-size: 12px;
+}
+.slides-timer {
+  color: var(--matter-text-strong);
+  font-family: var(--matter-font-display);
+  font-size: 28px;
+  font-variant-numeric: tabular-nums;
+}
+.slides-presenter-notes {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  color: var(--matter-text);
+  font-size: 15px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+.slides-presenter-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.slides-presenter-count {
+  color: var(--matter-text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+/* A short room (a phone on its side): the next slide and the timer share a line, and the notes
+   take what is left, so nothing runs off the bottom. */
+@container slides-presenter (max-height: 520px) and (min-aspect-ratio: 1 / 1) {
+  .slides-presenter-side {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: 8px 12px;
+  }
+  .slides-presenter-next {
+    grid-area: 1 / 1;
+    max-width: 168px;
+  }
+  .slides-presenter-side .slides-timer {
+    grid-area: 1 / 2;
+    font-size: 22px;
+  }
+  .slides-presenter-notes {
+    grid-area: 2 / 1 / 3 / 3;
+    font-size: 14px;
+  }
+  .slides-presenter-acts {
+    grid-area: 3 / 1 / 4 / 3;
+  }
+}
+
+/* ━━ Under a finger: 40 px targets, nothing that waits for hover ━━ */
+@media (pointer: coarse) {
+  .slides-deck-more,
+  .slides-zoom {
+    opacity: 1;
+  }
+  .slides-show-bar {
+    opacity: 1;
+  }
+  .slides-pin {
+    width: 16px;
+    height: 16px;
+    margin: -8px 0 0 -8px;
+  }
+  .slides-pin::after {
+    content: "";
+    position: absolute;
+    inset: -12px;
+  }
+  .slides-list-slide {
+    min-height: 40px;
+  }
+  .slides-colour {
+    width: 32px;
+    height: 32px;
+  }
+  .slides-top-name {
+    min-height: 40px;
+  }
+}
+@media (pointer: coarse) {
+  .slides-notes-field {
+    height: 120px;
+  }
+}
+@media (max-width: 640px) {
+  .slides-stage {
+    --doc-slide-padding: 12px;
+  }
+  .slides-decks-body {
+    padding: 12px 14px 24px;
+  }
+  .slides-deck-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 12px;
+  }
+  .slides-room {
+    margin: 0;
+    border-radius: 0;
+  }
+  .slides-presenter {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  /* One above the other, the slide now takes the width and its own shape's height. */
+  .slides-presenter-now {
+    aspect-ratio: 16 / 9;
+  }
+}
+/* Comparing, the zoom has nothing to do: the two are fitted to the room. */
+.slides-room[data-comparing] .slides-zoom {
+  display: none;
+}

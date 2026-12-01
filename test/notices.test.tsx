@@ -1,0 +1,200 @@
+// @vitest-environment jsdom
+// Notices that are no state: a failure put away by its close, or going by itself after a few
+// seconds; the part of a slide being commented on, drawn while the comment is written; and a
+// hand-off nobody picks up, said rather than waited on with dots.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { openStore } from "../engine/core/src/automation/commands/open-store.ts";
+import { createStoreAutomationHost } from "../engine/core/src/automation/server-host.ts";
+import { collaborationPort } from "../engine/core/src/editor/modules.ts";
+import { presentationInfo, readPptx } from "../engine/core/src/store/index.ts";
+import type { HandoffRecord } from "../src/model.js";
+import { Pins } from "../ui/Comments.js";
+import { Said } from "../ui/DeckPlace.js";
+import { Dismissable, FLEETING_MS } from "../ui/Dismissable.js";
+import { UNHEARD_MS, useUnheard } from "../ui/HandOff.js";
+import type { OpenDeck } from "../ui/open-deck.js";
+import { DeckReplica, UNDO_REFUSED } from "../ui/replica.js";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/** A failure line kept in the test's own state, as the window keeps one. */
+const shown = async (fleeting: boolean) => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  let problem: { message: string } | undefined = { message: "That isn't a PowerPoint deck." };
+  const draw = () =>
+    root.render(
+      <Dismissable
+        problem={problem}
+        fleeting={fleeting}
+        dismiss={() => {
+          problem = undefined;
+          draw();
+        }}
+      />,
+    );
+  await act(async () => draw());
+  return { container, root };
+};
+
+it("a fleeting notice goes by itself after a few seconds", async () => {
+  const { container, root } = await shown(true);
+  expect(container.textContent).toContain("That isn't a PowerPoint deck.");
+  await act(async () => vi.advanceTimersByTime(FLEETING_MS - 100));
+  expect(container.textContent).toContain("That isn't a PowerPoint deck.");
+  await act(async () => vi.advanceTimersByTime(200));
+  expect(container.textContent).toBe("");
+  await act(async () => root.unmount());
+});
+
+it("a notice is put away by its close, and one that isn't fleeting stays until then", async () => {
+  const { container, root } = await shown(false);
+  await act(async () => vi.advanceTimersByTime(FLEETING_MS * 3));
+  expect(container.textContent).toContain("That isn't a PowerPoint deck.");
+  const close = container.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]');
+  await act(async () => close?.click());
+  expect(container.textContent).toBe("");
+  await act(async () => root.unmount());
+});
+
+it("the part of the slide a comment is being written on stays drawn", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const box = { left: 0, top: 0, width: 960, height: 540, points: 1 };
+  const draw = (marked?: { left: number; top: number; width: number; height: number }) =>
+    root.render(
+      <Pins
+        comments={[]}
+        box={box}
+        things={new Map()}
+        picked={undefined}
+        marked={marked}
+        onPick={() => {}}
+      />,
+    );
+  await act(async () => draw({ left: 100, top: 50, width: 200, height: 80 }));
+  const region = container.querySelector<HTMLElement>("[data-marked]");
+  expect(region?.style.left).toBe("100px");
+  expect(region?.style.width).toBe("200px");
+  await act(async () => draw(undefined));
+  expect(container.querySelector("[data-marked]")).toBeNull();
+  await act(async () => root.unmount());
+});
+
+it("a hand-off nobody picks up says so after a while, and one picked up never does", async () => {
+  vi.setSystemTime(new Date("2026-11-27T00:00:00.000Z"));
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const Shown = ({ handoff }: { handoff: HandoffRecord | undefined }) => (
+    <span>{useUnheard(handoff) ? "unheard" : "waiting"}</span>
+  );
+  const at = new Date().toISOString();
+  await act(async () => root.render(<Shown handoff={{ at }} />));
+  await act(async () => vi.advanceTimersByTime(UNHEARD_MS - 1000));
+  expect(container.textContent).toBe("waiting");
+  await act(async () => vi.advanceTimersByTime(2000));
+  expect(container.textContent).toBe("unheard");
+  await act(async () =>
+    root.render(<Shown handoff={{ at, pickedUp: new Date().toISOString() }} />),
+  );
+  expect(container.textContent).toBe("waiting");
+  await act(async () => root.unmount());
+});
+
+it("a hand-off whose agent is gone stays gone past UNHEARD_MS", async () => {
+  vi.setSystemTime(new Date("2026-11-27T00:00:00.000Z"));
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const at = new Date().toISOString();
+  const goneHandoff: HandoffRecord = {
+    at,
+    to: { id: "agent-1", kind: "matter", name: "Planner", gone: true },
+  };
+  const Shown = ({ handoff }: { handoff: HandoffRecord | undefined }) => (
+    <span>{useUnheard(handoff) ? "unheard" : "gone"}</span>
+  );
+  await act(async () => root.render(<Shown handoff={goneHandoff} />));
+  await act(async () => vi.advanceTimersByTime(UNHEARD_MS * 2));
+  expect(container.textContent).toBe("gone");
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+it("refused-Undo notice in Said leaves on Dismiss click, on hush (slide switch), and after FLEETING_MS", async () => {
+  const blank = new Uint8Array(readFileSync(join(import.meta.dirname, "../assets/blank.pptx")));
+  const read = readPptx(blank);
+  if (!read.ok) throw new Error("blank reads");
+  // Make a 1-slide deck so a slide-level edit can be refused on Undo.
+  const store = openStore(read.pkg);
+  createStoreAutomationHost(store).execute({ operations: [{ op: "addSlide" }] });
+  const slideId = presentationInfo(store.package).slides[0]?.sldId ?? "";
+  const replica = new DeckReplica({
+    deck: "deck-1",
+    epoch: "e1",
+    revision: 0,
+    base: store.package,
+    outlet: { pending: () => [], put: () => {} },
+    sessionId: "s1",
+  });
+  replica.attach(collaborationPort(openStore(store.package)));
+  const open = { on: "", deck: "deck-1", replica } as unknown as OpenDeck;
+
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(<Said open={open} deck="deck-1" problem={undefined} dismiss={() => {}} />),
+  );
+  expect(container.textContent).toBe("");
+
+  // Trigger a refused Undo: act with an expect that doesn't match the current slide.
+  const refuseOnce = async () => {
+    replica.act(
+      [{ kind: "notes", slide: slideId, text: "mine" }],
+      [{ kind: "notes", slide: slideId, text: "", expect: "someone-elses-notes" }],
+    );
+    await act(async () => {
+      expect(replica.undo()).toBe(false);
+    });
+  };
+
+  // 1. Appears on refusal and leaves when clicking × (Dismiss).
+  await refuseOnce();
+  expect(container.textContent).toContain(UNDO_REFUSED);
+  const close = container.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]');
+  expect(close).not.toBeNull();
+  await act(async () => close?.click());
+  expect(container.textContent).toBe("");
+
+  // 2. Appears again and leaves when hush() runs (as on slide/selection change).
+  await refuseOnce();
+  expect(container.textContent).toContain(UNDO_REFUSED);
+  await act(async () => replica.hush());
+  expect(container.textContent).toBe("");
+
+  // 3. Appears again and leaves automatically after FLEETING_MS, even across unrelated re-renders.
+  await refuseOnce();
+  expect(container.textContent).toContain(UNDO_REFUSED);
+  await act(async () => vi.advanceTimersByTime(FLEETING_MS / 2));
+  await act(async () =>
+    root.render(<Said open={open} deck="deck-1" problem={undefined} dismiss={() => {}} />),
+  );
+  await act(async () => vi.advanceTimersByTime(FLEETING_MS / 2 + 100));
+  expect(container.textContent).toBe("");
+
+  await act(async () => root.unmount());
+  container.remove();
+});

@@ -1,0 +1,110 @@
+/* Slides' held gluon tiles and tool call cards, in the window's look: the slide is the one lit
+   thing, on a recessed room with a soft shadow; the rest is Matter's quiet chrome. */
+.slides-held {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  color: var(--matter-text);
+  font-family: var(--matter-font);
+}
+
+.slides-held-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--matter-border-subtle);
+  flex: 0 0 auto;
+}
+
+.slides-held-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--matter-text-secondary);
+}
+
+.slides-held-stage {
+  display: grid;
+  place-items: center;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  padding: 12px;
+  border: 0;
+  background: var(--matter-sunken);
+  box-shadow: inset 0 1px 3px color-mix(in srgb, var(--matter-shadow-color) 30%, transparent);
+  cursor: pointer;
+}
+
+.slides-held-stage:focus-visible {
+  outline: 2px solid var(--matter-accent);
+  outline-offset: -2px;
+}
+
+.slides-preview-img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 2px;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--matter-text) 6%, transparent),
+    0 10px 24px -14px var(--matter-shadow-color),
+    0 3px 8px -5px var(--matter-shadow-color);
+  transition: box-shadow var(--matter-motion-quick) var(--matter-ease-out);
+}
+.slides-card-stage .slides-preview-img {
+  max-height: 236px;
+}
+.slides-held-stage:hover .slides-preview-img {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--matter-accent) 45%, transparent),
+    0 12px 28px -14px var(--matter-shadow-color);
+}
+
+.slides-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--matter-text);
+  font-family: var(--matter-font);
+}
+
+.slides-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.slides-card-title {
+  font-size: 13px;
+  font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slides-card-meta {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--matter-text-secondary);
+}
+
+.slides-card-stage {
+  border-radius: var(--matter-radius);
+  max-height: 260px;
+  overflow: hidden;
+}
+
+.slides-card-empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--matter-text-secondary);
+}

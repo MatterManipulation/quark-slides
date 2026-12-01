@@ -1,0 +1,524 @@
+/* The engine's on-slide controls (handles, caret, selection, guides), from its
+   `core/src/styles/editor.css`, the colours it named of its own made Matter's; its `--doc-*`
+   tokens are set from Matter's roles in `stage.css`. The slide itself is the deck's. */
+/* The surface grows with a zoomed slide, so every edge scrolls into view; a smaller slide
+   centers through the stage's auto margins (grid centering would cut off its top and left). */
+.pptx-surface {
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  display: flex;
+  box-sizing: border-box;
+  width: max-content;
+  height: max-content;
+  min-width: 100%;
+  min-height: 100%;
+  padding: var(--doc-slide-padding, 24px);
+  outline: none;
+}
+.pptx-surface__stage {
+  /* The slide inherits this until the pointer names a cursor (surface.ts `#updateCursor`). */
+  cursor: default;
+  flex: none;
+  margin: auto;
+  position: relative;
+  background: var(--doc-page-bg-rendered);
+  box-shadow:
+    0 0 0 1px var(--doc-slide-edge),
+    var(--doc-card-shadow);
+}
+.pptx-surface__slide,
+.pptx-surface__overlay {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+/* A shape dragged partly off the slide stays visible: the editing surface does not clip the
+   slide, and the overlay dims what lies outside it (surface-view.ts). Thumbnails, the slide
+   show, and export clip to the slide. */
+.pptx-surface__slide {
+  overflow: visible;
+}
+.pptx-surface__outside {
+  fill: var(--doc-bg);
+  fill-opacity: 0.6;
+  pointer-events: none;
+}
+.pptx-surface__overlay {
+  overflow: visible;
+  pointer-events: none;
+}
+.pptx-surface__outline {
+  fill: none;
+  stroke: var(--doc-selection-mark);
+}
+/* The halo under a selection mark (surface-halo.ts): a light edge in every chrome theme, so
+   the mark shows on a dark slide and on a light one. */
+.pptx-surface__halo {
+  fill: none;
+  stroke: var(--doc-selection-halo);
+  stroke-opacity: 0.9;
+  pointer-events: none;
+}
+.pptx-surface__halo--caret {
+  animation: slides-caret-blink 1.06s steps(1) infinite;
+}
+/* An entered group's box, and the common box of several selected shapes. */
+.pptx-surface__group-outline {
+  fill: none;
+  stroke: var(--doc-text-muted);
+}
+/* Drag selection. */
+.pptx-surface__marquee {
+  fill: color-mix(in srgb, var(--doc-selection-mark) 8%, transparent);
+  stroke: var(--doc-selection-mark);
+}
+.pptx-surface__handle {
+  fill: var(--doc-selection-halo);
+  stroke: var(--doc-selection-mark);
+  pointer-events: all;
+  cursor: pointer;
+}
+.pptx-surface__handle--nw,
+.pptx-surface__handle--se {
+  cursor: nwse-resize;
+}
+.pptx-surface__handle--ne,
+.pptx-surface__handle--sw {
+  cursor: nesw-resize;
+}
+.pptx-surface__handle--n,
+.pptx-surface__handle--s {
+  cursor: ns-resize;
+}
+.pptx-surface__handle--e,
+.pptx-surface__handle--w {
+  cursor: ew-resize;
+}
+/* The rotation handle: a green circle, apart from the white box handles and the yellow adjust
+   handles. */
+.pptx-surface__handle--rot {
+  fill: var(--matter-window);
+  stroke: var(--matter-accent);
+  cursor: var(--doc-cursor-rotate);
+}
+/* During a rotation drag the whole surface keeps the rotate pointer (surface.ts). */
+.pptx-surface--rotating,
+.pptx-surface--rotating * {
+  /* biome-ignore lint/complexity/noImportantStyles: a drag keeps its pointer over every part it crosses, as the engine has it */
+  cursor: var(--doc-cursor-rotate) !important;
+}
+/* Adjust handles (surface-adjust.ts): a yellow diamond, apart from the box handles. */
+.pptx-surface__handle--adjust {
+  fill: var(--matter-warn);
+  stroke: var(--matter-text-strong);
+  cursor: pointer;
+}
+/* A connector segment handle (surface-handles.ts) moves its segment across. Its drag keeps the
+   pointer off the handle too (surface.ts). The hit area is wider than the diamond, for touch. */
+.pptx-surface__handle--segment-y,
+.pptx-surface--segment-y,
+.pptx-surface--segment-y * {
+  /* biome-ignore lint/complexity/noImportantStyles: a drag keeps its pointer over every part it crosses, as the engine has it */
+  cursor: ns-resize !important;
+}
+.pptx-surface__handle--segment-x,
+.pptx-surface--segment-x,
+.pptx-surface--segment-x * {
+  /* biome-ignore lint/complexity/noImportantStyles: a drag keeps its pointer over every part it crosses, as the engine has it */
+  cursor: ew-resize !important;
+}
+.pptx-surface__handle-hit {
+  fill: transparent;
+  stroke: none;
+  pointer-events: all;
+}
+/* Crop mode (surface-crop.ts): the image outside the frame, dimmed, and the crop handles. */
+.pptx-surface__crop-image {
+  opacity: 0.4;
+}
+.pptx-surface__crop-extent {
+  fill: none;
+  stroke: var(--doc-text-muted);
+}
+.pptx-surface__crop-halo {
+  fill: none;
+  stroke: var(--doc-surface);
+  stroke-linecap: square;
+  pointer-events: stroke;
+}
+.pptx-surface__crop-handle {
+  fill: none;
+  stroke: var(--doc-text);
+  stroke-linecap: square;
+  pointer-events: stroke;
+}
+/* Smart guides (surface-guides.ts): alignment lines and equal-spacing bars while dragging. */
+.pptx-surface__guide {
+  stroke: var(--doc-smart-guide);
+  shape-rendering: crispEdges;
+  pointer-events: none;
+}
+/* Connection sites near a dragged connector end (surface-guides.ts); the glued one is filled. */
+.pptx-surface__site {
+  fill: var(--doc-selection-halo);
+  stroke: var(--doc-primary);
+  pointer-events: none;
+}
+.pptx-surface__site--glued {
+  fill: var(--doc-primary);
+}
+.pptx-surface__caret {
+  stroke: var(--doc-slide-caret);
+  animation: slides-caret-blink 1.06s steps(1) infinite;
+}
+
+/* The bullet an empty list item will get, shown while the caret is there (surface-ghost.ts). */
+.pptx-surface__ghost-bullet {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.pptx-surface__text-selection {
+  fill: var(--doc-selection);
+}
+
+/* A selected range of table cells (surface-table.ts): a light tint on each cell and one 2px
+   edge around the range, so a new fill and the borders inside the range stay visible. */
+.pptx-surface__cell-selection {
+  fill: var(--doc-cell-selection);
+}
+.pptx-surface__cell-selection-edge {
+  fill: none;
+  stroke: var(--doc-cell-selection-edge);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+/* The table chrome (surface-table-chrome.ts), after DOCX Editor's: the select handle at the
+   table's top-left corner, the grid line under the pointer, and the insert buttons. */
+.pptx-surface__table-handle {
+  pointer-events: all;
+  cursor: move;
+}
+.pptx-surface__table-handle-box {
+  fill: var(--doc-surface);
+  stroke: var(--doc-border-dark);
+}
+.pptx-surface__table-handle-icon {
+  fill: var(--doc-text-muted);
+}
+.pptx-surface__table-handle:hover .pptx-surface__table-handle-box {
+  stroke: var(--doc-primary);
+}
+.pptx-surface__table-handle:hover .pptx-surface__table-handle-icon {
+  fill: var(--doc-primary);
+}
+/* An empty placeholder: a dotted outline in a mid gray, which shows on light and dark slides,
+   and insert buttons in its middle. */
+.pptx-surface__placeholder-outline {
+  fill: none;
+  stroke: color-mix(in srgb, var(--matter-text-secondary) 90%, transparent);
+}
+.pptx-surface__placeholder-insert {
+  pointer-events: all;
+  cursor: pointer;
+}
+/* Comment markers (comment-markers.ts), after DOCX Editor's review markers (the
+   `.docx-review__marker` and `.docx-review__badge` rules of
+   docx-editor/packages/core/src/styles/editor.css at adf0e178c). `icon`: the comment icon on a
+   small card; the picked thread's marker takes the primary color. `initials`: a speech bubble in
+   the author's color, with a ring in the surface color and the reply count; a resolved thread's
+   badge is quiet, with a check mark. */
+.pptx-surface__comment-marker {
+  pointer-events: all;
+  cursor: pointer;
+}
+.pptx-surface__comment-marker-box {
+  fill: var(--doc-surface);
+  stroke: var(--doc-border);
+  filter: drop-shadow(0 1px 2px var(--doc-shadow));
+}
+.pptx-surface__comment-marker[data-marker="icon"] .pptx-surface__comment-marker-icon {
+  fill: var(--doc-text-muted);
+}
+.pptx-surface__comment-marker[data-marker="icon"]:hover .pptx-surface__comment-marker-box {
+  fill: var(--doc-bg-hover);
+}
+.pptx-surface__comment-marker[data-marker="icon"]:hover .pptx-surface__comment-marker-icon {
+  fill: var(--doc-text);
+}
+.pptx-surface__comment-marker[data-marker="icon"].is-active .pptx-surface__comment-marker-box {
+  stroke: var(--doc-primary);
+}
+.pptx-surface__comment-marker[data-marker="icon"].is-active .pptx-surface__comment-marker-icon {
+  fill: var(--doc-primary);
+}
+.pptx-surface__comment-marker[data-marker="icon"].is-resolved .pptx-surface__comment-marker-icon {
+  fill: var(--doc-success);
+}
+.pptx-surface__comment-marker-ring {
+  fill: var(--doc-surface);
+  stroke: var(--doc-surface);
+  filter: drop-shadow(0 2px 3px var(--doc-shadow));
+}
+.pptx-surface__comment-marker-badge {
+  fill: var(--doc-review-author-current, var(--doc-review-author-0));
+  stroke: none;
+}
+.pptx-surface__comment-marker[data-marker="initials"] .pptx-surface__comment-marker-text {
+  fill: var(--doc-review-avatar-ink);
+  font-family: var(--matter-font);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.pptx-surface__comment-marker[data-marker="initials"].is-resolved
+  .pptx-surface__comment-marker-badge {
+  fill: var(--doc-surface);
+  stroke: var(--doc-border);
+}
+.pptx-surface__comment-marker[data-marker="initials"].is-active .pptx-surface__comment-marker-ring {
+  stroke: var(--doc-primary);
+}
+.pptx-surface__comment-marker-count {
+  fill: var(--doc-surface);
+  stroke: var(--doc-border);
+}
+.pptx-surface__comment-marker-count-text {
+  fill: var(--doc-review-author-current, var(--doc-text));
+  font-family: var(--matter-font);
+  font-weight: 600;
+}
+/* Commented text and elements (comment-highlights.ts), after DOCX Editor's comment bands (the
+   `.docx-comment-band` rules of docx-editor/packages/core/src/styles/editor.css at f189d6503),
+   in the color of the author who started the thread. A band is light at rest and deepens while
+   its thread is open; it follows the caret, so it has no transition.
+   The band layers sit over the slide paint and blend with it, as a highlighter does: `multiply`
+   over light paper, so dark text keeps its color, and `screen` over dark paper (light text),
+   with the author color lifted toward white first, so light text keeps its color. The slide is
+   not themed, so the paper is the slide's in either chrome theme.
+   Each band and ring carries `data-review-author`, `data-review-author-slot`, and
+   `--doc-review-author-current`, the hooks of the thread's card, so one selector restyles a
+   reviewer's card and what it annotates. A resolved thread draws nothing until it is open. */
+.pptx-surface__comment-bands {
+  position: absolute;
+  inset: 0;
+  display: block;
+  overflow: visible;
+  pointer-events: none;
+  mix-blend-mode: multiply;
+}
+.pptx-surface__comment-bands[data-paper="dark"] {
+  mix-blend-mode: screen;
+}
+/* Declared on the element that sets `--doc-review-author-current`, so it computes there. */
+.pptx-surface__comment-band-group {
+  --pptx-comment-band-ink: var(--doc-review-author-current, var(--doc-review-author-0));
+}
+.pptx-surface__comment-band {
+  fill: color-mix(in srgb, var(--pptx-comment-band-ink) 16%, var(--matter-raised));
+}
+.pptx-surface__comment-band-rule {
+  fill: color-mix(in srgb, var(--pptx-comment-band-ink) 55%, var(--matter-raised));
+}
+.pptx-surface__comment-band-group.is-active .pptx-surface__comment-band {
+  fill: color-mix(in srgb, var(--pptx-comment-band-ink) 34%, var(--matter-raised));
+}
+.pptx-surface__comment-band-group.is-active .pptx-surface__comment-band-rule {
+  fill: var(--pptx-comment-band-ink);
+}
+.pptx-surface__comment-bands[data-paper="dark"] .pptx-surface__comment-band-group {
+  --pptx-comment-band-ink: color-mix(
+    in srgb,
+    var(--doc-review-author-current, var(--doc-review-author-0)) 55%,
+    var(--matter-raised)
+  );
+}
+.pptx-surface__comment-bands[data-paper="dark"] .pptx-surface__comment-band {
+  fill: color-mix(in srgb, var(--pptx-comment-band-ink) 24%, var(--matter-text-strong));
+}
+.pptx-surface__comment-bands[data-paper="dark"] .pptx-surface__comment-band-rule {
+  fill: color-mix(in srgb, var(--pptx-comment-band-ink) 60%, var(--matter-text-strong));
+}
+.pptx-surface__comment-bands[data-paper="dark"]
+  .pptx-surface__comment-band-group.is-active
+  .pptx-surface__comment-band {
+  fill: color-mix(in srgb, var(--pptx-comment-band-ink) 42%, var(--matter-text-strong));
+}
+.pptx-surface__comment-bands[data-paper="dark"]
+  .pptx-surface__comment-band-group.is-active
+  .pptx-surface__comment-band-rule {
+  fill: var(--pptx-comment-band-ink);
+}
+/* An element's ring: a stroke, not a wash, which a solid fill or a photo would hide. A light
+   halo under it (surface-halo.ts) keeps it visible on a dark fill. */
+.pptx-surface__comment-ring {
+  fill: none;
+  stroke: var(--doc-review-author-current, var(--doc-review-author-0));
+  stroke-opacity: 0.6;
+}
+.pptx-surface__halo--comment-ring {
+  stroke-opacity: 0.6;
+}
+.pptx-surface__comment-ring-group.is-active > .pptx-surface__comment-ring,
+.pptx-surface__comment-ring-group.is-active > .pptx-surface__halo--comment-ring {
+  stroke-opacity: 1;
+}
+.pptx-surface__comment-band-group.is-resolved:not(.is-active),
+.pptx-surface__comment-ring-group.is-resolved:not(.is-active) {
+  display: none;
+}
+.pptx-surface__placeholder-insert-box {
+  fill: var(--doc-surface);
+  fill-opacity: 0.9;
+  stroke: var(--doc-border-dark);
+}
+.pptx-surface__placeholder-insert-icon {
+  fill: var(--doc-text-muted);
+}
+.pptx-surface__placeholder-insert:hover .pptx-surface__placeholder-insert-box {
+  stroke: var(--doc-primary);
+}
+.pptx-surface__placeholder-insert:hover .pptx-surface__placeholder-insert-icon {
+  fill: var(--doc-primary);
+}
+.pptx-surface__table-line {
+  stroke: var(--doc-primary);
+  stroke-opacity: 0.75;
+}
+.pptx-surface__table-insert {
+  pointer-events: all;
+  cursor: pointer;
+}
+.pptx-surface__table-insert-dot {
+  fill: var(--doc-surface);
+  stroke: var(--doc-primary);
+}
+.pptx-surface__table-insert-plus {
+  fill: none;
+  stroke: var(--doc-primary);
+  stroke-linecap: round;
+}
+.pptx-surface__table-insert:hover .pptx-surface__table-insert-dot {
+  fill: var(--doc-primary);
+}
+.pptx-surface__table-insert:hover .pptx-surface__table-insert-plus {
+  stroke: var(--doc-surface);
+}
+.pptx-surface__table-insert-guide {
+  stroke: var(--doc-primary);
+  stroke-opacity: 0.6;
+}
+
+/* Collaboration peers (surface-presence.ts), after DOCX Editor's remote carets: the
+   participant color comes from `--pptx-remote-color`, the accent when there is none. */
+.pptx-surface__presence {
+  pointer-events: none;
+}
+.pptx-surface__remote-outline {
+  fill: none;
+  stroke: var(--pptx-remote-color, var(--doc-accent));
+}
+.pptx-surface__remote-selection {
+  fill: color-mix(in srgb, var(--pptx-remote-color, var(--doc-accent)) 28%, transparent);
+}
+.pptx-surface__remote-caret {
+  stroke: var(--pptx-remote-color, var(--doc-accent));
+}
+.pptx-surface__remote-label rect {
+  fill: var(--pptx-remote-color, var(--doc-accent));
+}
+.pptx-surface__remote-label text {
+  fill: var(--doc-on-primary);
+  font-family: var(--matter-font);
+  font-weight: 600;
+}
+.pptx-surface__animation-mark rect {
+  /* The selection blue with a light halo: it shows on a dark slide and on a light one. */
+  fill: var(--doc-primary);
+  stroke: var(--doc-selection-halo);
+}
+.pptx-surface__animation-mark text {
+  fill: var(--doc-on-primary);
+  font-family: var(--matter-font);
+  font-weight: 600;
+}
+.pptx-surface__input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  opacity: 0;
+  resize: none;
+  overflow: hidden;
+  /* One line: the 1px input does not wrap each character onto a line of its own. A selection
+     that a native key makes in it is collapsed before the next key (`surface-input.ts`). */
+  white-space: pre;
+  pointer-events: none;
+  caret-color: transparent;
+}
+/* While an IME composes and the slide cannot show the composed text in place (a diagram node,
+   a selection that is not text), the input shows it at the caret, underlined, as the platform
+   shows it in a text field. */
+.pptx-surface__input.pptx-surface__input--composing {
+  min-width: 1px;
+  opacity: 1;
+  z-index: 1;
+  white-space: pre;
+  color: var(--doc-text);
+  background: var(--doc-surface);
+  caret-color: var(--doc-caret);
+  text-decoration: underline;
+  box-shadow: 0 0 0 1px var(--doc-surface);
+}
+/* The slide shows the composed text in place, underlined (`composition-preview.ts`): the input
+   stays hidden on the caret, where the candidate window opens. */
+.pptx-surface__input.pptx-surface__input--composing.pptx-surface__input--previewed {
+  opacity: 0;
+  background: transparent;
+  box-shadow: none;
+  text-decoration: none;
+}
+.pptx-surface__composition {
+  stroke: var(--doc-caret);
+}
+/* The layer over the slide shows the pointer's cursor (surface.ts `#updateCursor`): resize on
+   a table's grid lines, text over text, move on shapes. The slide under it never shows the
+   browser's own cursor over SVG text. */
+.pptx-surface__hit {
+  position: absolute;
+  inset: 0;
+}
+.pptx-surface__stage .pptx-surface__slide {
+  cursor: default;
+}
+.pptx-surface__stage [data-layer="slide"] {
+  cursor: inherit;
+}
+/* While the format painter is on, the whole slide and the canvas around it show its brush
+   (surface.ts). The stage sets its own cursor, so the canvas rule stops at the slide. */
+.pptx-surface--painting,
+.pptx-surface--painting .pptx-surface__hit,
+.pptx-surface--painting .pptx-surface__stage .pptx-surface__slide {
+  cursor: var(--doc-cursor-format-paint);
+}
+
+@keyframes slides-caret-blink {
+  50% {
+    opacity: 0;
+  }
+}
+/* What the surface says to assistive technology alone: the selection ("TextBox 3 selected"),
+   a cancelled drag. From `editor.css`'s `.pptx-sr-only`; drawn, it leaks off the stage. */
+.pptx-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}

@@ -1,0 +1,183 @@
+import { type QuarkClient, useComputer, useLastingCall, useRead } from "@matter/sdk/window";
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
+import { resolveSlide } from "../engine/core/src/cascade/index.ts";
+import type { EditorSnapshot } from "../engine/core/src/contracts/index.ts";
+import type { FontSource } from "../engine/core/src/layout/index.ts";
+import { type PptxPackage, presentationInfo } from "../engine/core/src/store/index.ts";
+import { Decks } from "../src/service.js";
+import { DeckFileFailed, deckBytes, withFiles } from "./deck-files.js";
+import { carriedFaces, harfBuzz } from "./fonts.js";
+import { OpenDeck } from "./open-deck.js";
+import { outbox } from "./outbox.js";
+
+/** What a window has of a deck while it opens it. */
+export type DeckOpening =
+  | { readonly kind: "opening" }
+  | { readonly kind: "failed"; readonly problem: { message: string; guidance?: string } }
+  | {
+      readonly kind: "ready";
+      readonly open: OpenDeck;
+      readonly show?: { readonly slide: string; readonly id: string };
+    };
+
+let faces: readonly FontSource[] | undefined;
+let facesProblem: string | undefined;
+
+/** The deck `deck` open in this window, following the backend, until the window leaves it.
+ * It opens again from the deck's source when the backend's store opened again (a new epoch). */
+export function useOpenDeck(
+  client: Pick<QuarkClient, "fileUrl">,
+  deck: string,
+  startSlide: number,
+): DeckOpening {
+  const computer = useComputer();
+  const on = computer?.on ?? "";
+  const live = useRead(Decks.deck, { deck });
+  const source = useRead(Decks.source, { deck });
+  const send = useLastingCall(Decks.edit);
+  const [ready, setReady] = useState(faces !== undefined);
+  const [open, setOpen] = useState<OpenDeck>();
+  const [problem, setProblem] = useState<string | undefined>(facesProblem);
+  const [unread, setUnread] = useState<string>();
+  const got = useRef(new Map<string, string>());
+
+  useEffect(() => {
+    if (faces) return;
+    let live = true;
+    void Promise.all([carriedFaces(), harfBuzz()]).then(
+      ([loaded]) => {
+        faces = loaded;
+        if (live) setReady(true);
+      },
+      (error: unknown) => {
+        facesProblem = error instanceof Error ? error.message : String(error);
+        if (live) setProblem(facesProblem);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const value =
+    live.kind === "ready" ? live.value : live.kind === "loading" ? live.last : undefined;
+  const file = source.kind === "ready" ? source.value : undefined;
+  const epoch = value?.epoch;
+  // The source answers the store it opened; a feed of another store reads it anew.
+  const stale = file !== undefined && epoch !== undefined && file.epoch !== epoch;
+  const again = useEffectEvent(() => source.again());
+  useEffect(() => {
+    if (stale) again();
+  }, [stale]);
+
+  const start = useEffectEvent(() => startSlide);
+  const fileUrl = useEffectEvent((path: string) => client.fileUrl(path));
+  const fetched = useEffectEvent((path: string) => deckBytes({ fileUrl }, path));
+  useEffect(() => {
+    if (!ready || !faces || !file || stale || epoch === undefined) return;
+    let live = true;
+    let made: OpenDeck | undefined;
+    setUnread(undefined);
+    got.current = new Map();
+    void fetched(file.path).then(
+      (bytes) => {
+        if (!live || !faces) return;
+        made = new OpenDeck({ deck, on, epoch: file.epoch, bytes, faces, send });
+        setOpen(made);
+        void made.open(start());
+      },
+      (error: unknown) => {
+        if (live) setUnread(error instanceof DeckFileFailed ? error.message : String(error));
+      },
+    );
+    return () => {
+      live = false;
+      if (!made) return;
+      made.destroy();
+      const gone = made;
+      setOpen((now) => (now === gone ? undefined : now));
+    };
+  }, [ready, file, stale, epoch, deck, on, send]);
+
+  // What follows on: the pictures a change names as files come first, then it is replayed.
+  const followed = useEffectEvent(
+    (now: OpenDeck, changes: Awaited<ReturnType<typeof withFiles>>, of: typeof value) => {
+      if (!of || now.follow({ ...of, changes })) return;
+      source.again();
+    },
+  );
+  useEffect(() => {
+    if (!open || !value) return;
+    open.send = send;
+    let live = true;
+    void withFiles({ fileUrl }, value.changes, open.replica.revision, got.current).then(
+      (changes) => {
+        if (live) followed(open, changes, value);
+      },
+      (error: unknown) => {
+        if (live) setUnread(error instanceof DeckFileFailed ? error.message : String(error));
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [open, value, send]);
+
+  if (problem)
+    return {
+      kind: "failed",
+      problem: { message: "Slides couldn't load its fonts.", guidance: problem },
+    };
+  if (unread) return { kind: "failed", problem: { message: unread } };
+  if (live.kind === "failed") return { kind: "failed", problem: live.problem };
+  if (source.kind === "failed") return { kind: "failed", problem: source.problem };
+  if (!open || open.epoch !== epoch) return { kind: "opening" };
+  return { kind: "ready", open, ...(value?.show ? { show: value.show } : {}) };
+}
+
+/** The editor's snapshot, live. */
+export function useSnapshot(open: OpenDeck): EditorSnapshot {
+  return useSyncExternalStore(
+    (listener) => open.editor.subscribe(listener),
+    () => open.editor.snapshot(),
+  );
+}
+
+/** The replica's revision, live: moves when the backend's commits land. */
+export function useReplica(open: OpenDeck) {
+  return useSyncExternalStore(
+    (listener) => open.replica.subscribe(listener),
+    () => open.replica.revision,
+  );
+}
+
+/** What Undo or Redo last couldn't do, live. */
+export function useReplicaSaid(open: OpenDeck) {
+  return useSyncExternalStore(
+    (listener) => open.replica.subscribe(listener),
+    () => open.replica.said,
+  );
+}
+
+/** The deck's edits on their way, live. */
+export function useLane(on: string, deck: string) {
+  return useSyncExternalStore(outbox.subscribe, () => outbox.lane(on, deck));
+}
+
+/** The slide ids of `pkg`, in order. */
+export const slideIdsOf = (pkg: PptxPackage) =>
+  presentationInfo(pkg).slides.map((slide) => slide.sldId);
+
+/** Where each thing of slide `index` is, by its `p:cNvPr/@id`, in EMU. */
+export const thingBoxes = (pkg: PptxPackage, index: number) => {
+  const slide = resolveSlide(pkg, index);
+  const boxes = new Map<string, { x: number; y: number; cx: number; cy: number }>();
+  for (const el of slide?.elements ?? [])
+    if (el.layer === "slide" && el.drawingId)
+      boxes.set(el.drawingId, { x: el.xfrm.x, y: el.xfrm.y, cx: el.xfrm.cx, cy: el.xfrm.cy });
+  return boxes;
+};
+
+/** The `p:cNvPr/@id` of the element with node id `nodeId` on slide `index`. */
+export const drawingIdOf = (pkg: PptxPackage, index: number, nodeId: string) =>
+  resolveSlide(pkg, index)?.elements.find((el) => el.nodeId === nodeId)?.drawingId;

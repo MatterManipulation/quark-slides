@@ -1,0 +1,78 @@
+// Lightweight SVG rendering for slide previews in gluon tiles and tool cards.
+// Inlines packaged fonts via @font-face (cached per file) and draws into an isolated <img>.
+import { useEffect, useEffectEvent, useState } from "react";
+import type { SlidePreview } from "../src/model.js";
+import { inlinePictures, type PictureSource } from "./deck-files.js";
+
+const fontCache = new Map<string, Promise<string>>();
+
+const base64 = (bytes: Uint8Array) => {
+  let binary = "";
+  for (let at = 0; at < bytes.length; at += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(binary);
+};
+
+const loadFontRule = (family: string, file: string): Promise<string> => {
+  const key = `${family}\0${file}`;
+  const cached = fontCache.get(key);
+  if (cached) return cached;
+  const loading = fetch(new URL(`./files/${file}`, import.meta.url))
+    .then(async (response) => {
+      if (!response.ok) return "";
+      const type = file.endsWith(".otf") ? "font/otf" : "font/ttf";
+      const data = base64(new Uint8Array(await response.arrayBuffer()));
+      return `@font-face{font-family:"${family}";src:url(data:${type};base64,${data});}`;
+    })
+    .catch(() => "");
+  fontCache.set(key, loading);
+  return loading;
+};
+
+/** Draws a SlidePreview's SVG into an isolated, aspect-fitted image. */
+export function SlideSvg({
+  client,
+  preview,
+  alt,
+}: {
+  client: PictureSource;
+  preview: SlidePreview;
+  alt: string;
+}) {
+  const [src, setSrc] = useState<string | null>(null);
+  const inline = useEffectEvent((svg: string) => inlinePictures(client, svg, preview.pictures));
+
+  useEffect(() => {
+    if (!preview.svg) {
+      setSrc(null);
+      return;
+    }
+    let cancelled = false;
+    let url: string | null = null;
+    void Promise.all([
+      inline(preview.svg),
+      Promise.all(preview.fonts.map(({ family, file }) => loadFontRule(family, file))),
+    ]).then(([rawSvg, rules]) => {
+      if (cancelled) return;
+      const style = rules.some(Boolean) ? `<style>${rules.join("")}</style>` : "";
+      const full = style ? rawSvg.replace(/^(<svg[^>]*>)/, `$1${style}`) : rawSvg;
+      url = URL.createObjectURL(new Blob([full], { type: "image/svg+xml" }));
+      setSrc(url);
+    });
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [preview.svg, preview.fonts]);
+
+  if (!src) return null;
+  return (
+    <img
+      className="slides-preview-img"
+      src={src}
+      alt={alt}
+      width={preview.width}
+      height={preview.height}
+    />
+  );
+}
