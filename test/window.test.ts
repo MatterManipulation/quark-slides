@@ -6,7 +6,7 @@ import { openStore } from "../engine/core/src/automation/commands/open-store.ts"
 import { createStoreAutomationHost } from "../engine/core/src/automation/server-host.ts";
 import { readPptx, writePptx } from "../engine/core/src/store/index.ts";
 import { Decks, Pages, Tools } from "../src/service.js";
-import { edit, fill, layoutId, slides } from "./support.js";
+import { edit, fill, fixture, layoutId, slides } from "./support.js";
 
 /** A one-pixel PNG, as the page answers a picture. */
 const PIXEL =
@@ -88,9 +88,16 @@ it.effect(
       const read = readPptx(new Uint8Array(readFileSync(path)));
       if (!read.ok) throw new Error("The source reads");
       const store = openStore(read.pkg);
+      const before = yield* live.until((value) => value.epoch === epoch && value.revision === 2);
       yield* fill(quark, made.deck, slide.id, "Then these");
       const followed = yield* live.until((value) => value.epoch === epoch && value.revision === 3);
       expect(followed.changes.map((change) => change.revision)).toEqual([1, 2, 3]);
+      // Only the new change was sent: the ones before are the very objects the window had.
+      expect(followed.changes[0]).toBe(before.changes[0]);
+      expect(followed.changes[1]).toBe(before.changes[1]);
+      // A window that opens now has them all.
+      const late = yield* quark.follow(Decks.deck, { deck: made.deck });
+      expect(yield* late.until(() => true)).toEqual(followed);
       for (const change of followed.changes)
         expect(store.transact(change.ops, { origin: "remote", exact: true }).ok).toBe(true);
       // The title the window replayed to is the backend's, found by the same node ids.
@@ -108,6 +115,45 @@ it.effect(
       expect(store.revision).toBe(followed.revision);
       const shown = readPptx(writePptx(store.package));
       expect(shown.ok).toBe(true);
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "a window has every change of a long run, then only the new ones once the deck opens again",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* slides();
+      const { id: deck } = yield* quark.call(Decks.importFile, { path: fixture("sample.pptx") });
+      const [slide] = (yield* quark.agent.call(Tools.outline, { deck })).slides;
+      if (!slide) throw new Error("The deck has slides");
+      const live = yield* quark.follow(Decks.deck, { deck });
+      const { epoch } = yield* quark.call(Decks.source, { deck });
+      // The slide moved down and up in turn, `count` times in one call: as many changes at once.
+      let moved = 0;
+      const move = (changeId: string, count: number) =>
+        quark.call(Decks.edit, {
+          deck,
+          changeId,
+          edits: Array.from({ length: count }, () => ({
+            kind: "move" as const,
+            slide: slide.id,
+            to: ++moved % 2,
+          })),
+        });
+      const upTo = (last: number) => Array.from({ length: last }, (_, at) => at + 1);
+
+      yield* move("a", 500);
+      yield* move("b", 500);
+      yield* move("c", 1);
+      const long = yield* live.until((value) => value.revision === 1001);
+      expect(long.epoch).toBe(epoch);
+      expect(long.changes.map((change) => change.revision)).toEqual(upTo(1001));
+
+      // Past 1,000 changes the next edit opens the deck again.
+      yield* move("d", 3);
+      const again = yield* live.until((value) => value.epoch !== epoch && value.revision === 3);
+      expect(again.changes.map((change) => change.revision)).toEqual(upTo(3));
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );
