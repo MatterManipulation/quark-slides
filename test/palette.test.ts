@@ -1,7 +1,7 @@
 // The palette index: decks by name first (newest first), then slides by their text opening the
 // deck at that slide; plus "Import a deck…" and "New deck" commands with no shortcuts.
 import { execFileSync } from "node:child_process";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "@effect/vitest";
@@ -189,10 +189,18 @@ it.live(
         if (each.id === made.deck) each.name = "Strategy 2027";
         else delete each.slideCount;
       }
+      // Older decks fill the index with those two's slides: the first one's file never answers.
+      const at = "2020-01-01T00:00:00.000Z";
+      for (let n = 0; n < PALETTE_LIMITS.entries - 5; n++)
+        kept.data.decks.push({ id: `old${n}`, name: `Old ${n}`, at, slideCount: 1, versions: [] });
+      mkdirSync(join(quark.dataDir, "decks", "old0"));
+      execFileSync("mkfifo", [join(quark.dataDir, "decks", "old0", "deck.pptx")]);
       writeFileSync(library, JSON.stringify(kept));
       yield* quark.restart;
       expect(
-        (yield* quark.agent.call(Tools.decks)).decks.map(({ name, slides }) => [name, slides]),
+        (yield* quark.agent.call(Tools.decks)).decks
+          .slice(0, 2)
+          .map(({ name, slides }) => [name, slides]),
       ).toEqual([
         ["Strategy 2027", 2],
         ["Older", 1],

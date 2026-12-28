@@ -203,8 +203,13 @@ export const publishPalette = (open: Open) =>
         return next;
       });
       const slidesByDeck = new Map<string, readonly SlideText[]>();
-      for (const deck of library.decks) {
-        slidesByDeck.set(deck.id, yield* readDeckSlides(deck));
+      // Decks take their entries first, so only the newest ones' slides fit: the rest aren't read.
+      let room = PALETTE_LIMITS.entries - library.decks.length;
+      for (const deck of newestFirst(library.decks)) {
+        if (room <= 0) break;
+        const slides = yield* readDeckSlides(deck);
+        slidesByDeck.set(deck.id, slides);
+        room -= slides.length;
       }
       yield* Palette.publish(paletteOf(library, slidesByDeck)).pipe(
         Effect.catch((refused) =>
