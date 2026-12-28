@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A phone held sideways, or any short window, gives the slide all the height: the slides are a narrow rail beside it, the deck's row is one line with the zoom and the speaker notes, and notes, comments and versions open beside the slide. The slide is always fitted whole, however little room it has, and so is a slide show's and the presenter view's.
+- A deck opens with half the download, and a new version of it downloads next to nothing: the dots on the slides changed since the last version no longer fetch that version's whole file, which a deck of photos on a phone or another computer waited for.
 
 ## 0.1.0
 

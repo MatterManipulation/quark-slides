@@ -32,6 +32,7 @@ import {
   specOf,
   type XmlPart,
 } from "../engine/core/src/store/index.ts";
+import { bytesFingerprint } from "../engine/core/src/store/package/serialize.ts";
 
 /** Which part of a thing an edit sets: its text body, its place and size, or all of it. */
 export type Aspect = "text" | "box" | "whole";
@@ -461,5 +462,16 @@ const partMark = (xml: XmlPart): string => {
   marks.set(xml, made);
   return made;
 };
+/** Every slide's mark by its id, as the backend sends a version's and the window compares its
+ * own. One longer than a slide's and its notes' two fingerprints carries notes that didn't parse,
+ * whole: its own fingerprint stands for it. */
+export const slideMarks = (pkg: PptxPackage): Record<string, string> =>
+  Object.fromEntries(
+    presentationInfo(pkg).slides.flatMap(({ sldId }) => {
+      const mark = slideMark(pkg, sldId);
+      if (mark === undefined) return [];
+      return [[sldId, mark.length > 200 ? bytesFingerprint(new TextEncoder().encode(mark)) : mark]];
+    }),
+  );
 /** A part's mark, kept while the part is: an edit makes a new part. */
 const marks = new WeakMap<object, string>();

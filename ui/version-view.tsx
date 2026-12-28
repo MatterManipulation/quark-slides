@@ -2,7 +2,7 @@ import { type QuarkClient, useRead } from "@matter/sdk/window";
 import { ListState } from "@matter/ui";
 import { type CSSProperties, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { type PptxPackage, presentationInfo, readPptx } from "../engine/core/src/store/index.ts";
-import { slideMark } from "../src/person-edits.js";
+import { slideMarks } from "../src/person-edits.js";
 import { Decks } from "../src/service.js";
 import { DeckFileFailed, deckBytes } from "./deck-files.js";
 import { paintedSlide } from "./painter.js";
@@ -11,8 +11,8 @@ type Client = Pick<QuarkClient, "fileUrl">;
 type VersionRead = { pkg: PptxPackage } | { problem: { message: string } } | undefined;
 
 /** A kept version of the deck, read from its file: its package, or why not. */
-function useVersion(client: Client, deck: string, version: number | undefined): VersionRead {
-  const read = useRead(Decks.version, version === undefined ? undefined : { deck, version });
+function useVersion(client: Client, deck: string, version: number): VersionRead {
+  const read = useRead(Decks.version, { deck, version });
   const path = read.kind === "ready" ? read.value.path : undefined;
   const [got, setGot] = useState<{ path: string; read: VersionRead }>();
   const fileUrl = useEffectEvent((at: string) => client.fileUrl(at));
@@ -47,26 +47,18 @@ function useVersion(client: Client, deck: string, version: number | undefined): 
 
 /** The slides changed since the deck's latest kept version: those whose part differs, and
  * those it lacked. */
-export function useChangedSince(
-  client: Client,
-  deck: string,
-  latest: number | undefined,
-  now: PptxPackage,
-) {
-  const version = useVersion(client, deck, latest);
-  const kept = version && "pkg" in version ? version.pkg : undefined;
-  const marks = useMemo(() => {
-    if (!kept) return undefined;
-    return new Map(
-      presentationInfo(kept).slides.map((slide) => [slide.sldId, slideMark(kept, slide.sldId)]),
-    );
-  }, [kept]);
+export function useChangedSince(deck: string, latest: number | undefined, now: PptxPackage) {
+  const read = useRead(
+    Decks.versionMarks,
+    latest === undefined ? undefined : { deck, version: latest },
+  );
+  const marks = read.kind === "ready" ? read.value : undefined;
   return useMemo(() => {
-    const changed = new Set<string>();
-    if (!marks) return changed;
-    for (const slide of presentationInfo(now).slides)
-      if (marks.get(slide.sldId) !== slideMark(now, slide.sldId)) changed.add(slide.sldId);
-    return changed;
+    if (!marks) return new Set<string>();
+    const changed = Object.entries(slideMarks(now)).filter(
+      ([slide, mark]) => marks[slide] !== mark,
+    );
+    return new Set(changed.map(([slide]) => slide));
   }, [marks, now]);
 }
 

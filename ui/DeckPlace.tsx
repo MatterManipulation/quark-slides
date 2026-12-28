@@ -161,7 +161,6 @@ function Workspace({
   const numbers = useMemo(() => new Map(ids.map((id, at) => [id, at + 1])), [ids]);
   const confirmed = open.replica.confirmed.package;
   const changed = useChangedSince(
-    client,
     deck.id,
     deck.versions.at(-1)?.n,
     useMemo(() => confirmed, [revision, confirmed]),
