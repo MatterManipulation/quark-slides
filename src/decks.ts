@@ -830,13 +830,16 @@ const KeptCoverJson = Schema.fromJsonString(
   Schema.Struct({ stamp: Schema.String, preview: SlidePreview }),
 );
 
-/** What a cover is drawn from: the deck's file, by its own time and size, and this build of
- * Slides, by its folder, which Matter names by the hash of all it holds (a version number can
- * outlive a change of how slides are painted). */
+/** What a cover is drawn from: the deck's file, by its own number, time and size (each save is a
+ * new file, so two of one size within a clock's tick differ), and this build of Slides, by its
+ * folder, which Matter names by the hash of all it holds (a version number can outlive a change
+ * of how slides are painted). */
 const coverStamp = Effect.fn(function* (deck: string) {
   const { files, folder } = yield* SlidesLibrary;
-  const { mtimeMs, size } = yield* Effect.tryPromise(() => stat(deckFile(folder(deck))));
-  return `${mtimeMs}:${size}:${files.href}`;
+  const { ino, mtimeNs, size } = yield* Effect.tryPromise(() =>
+    stat(deckFile(folder(deck)), { bigint: true }),
+  );
+  return `${ino}:${mtimeNs}:${size}:${files.href}`;
 });
 
 /** The cover kept for `deck`, if it is still that deck's; one that doesn't read is drawn again. */
@@ -929,8 +932,11 @@ export const previewOf = Effect.fn(function* (
       height: painted.height,
     };
   });
-  if (!isCover) return yield* serial(draw);
-  return (yield* keptCover(deck)) ?? (yield* serial(drawCover(open, deck.id, draw)));
+  const kept = isCover ? yield* keptCover(deck) : undefined;
+  if (kept) return kept;
+  // A deck deleted while this waited for the lane is found no more.
+  const drawn = isCover ? drawCover(open, deck.id, draw) : draw;
+  return yield* serial(Effect.andThen(find(deck.id), drawn));
 });
 
 /** The name a file gives a deck: its own name, without the extension. */
