@@ -167,8 +167,8 @@ interface CachedSlides {
 const stampOf = (deck: Readonly<DeckRecord>) =>
   `${deck.updatedAt ?? deck.at}:${deck.slideCount ?? ""}:${deck.versions.length}`;
 
-/** Publishes Slides' palette index on start and after each library change, caching each deck's
- * extracted slide texts until that deck changes. */
+/** Publishes Slides' palette index in the background, after start and once library changes pause,
+ * caching each deck's extracted slide texts until that deck changes. */
 export const publishPalette = (open: Open) =>
   Effect.gen(function* () {
     const { store, folder } = yield* SlidesLibrary;
@@ -215,6 +215,9 @@ export const publishPalette = (open: Open) =>
       );
     });
 
-    yield* publish(yield* store.get);
-    yield* store.changes.pipe(Stream.runForEach(publish), Effect.forkScoped);
+    yield* store.changes.pipe(
+      Stream.debounce("1 second"),
+      Stream.runForEach(publish),
+      Effect.forkScoped,
+    );
   });
