@@ -259,7 +259,15 @@ const hostOver = (store: PptxDocumentStore, measurer: Measurer, slideIdsAbove?: 
   return { host, executeAdmitted };
 };
 
-/** A store and host over `bytes`, which the caller already knows read. */
+/** A store over `bytes`, which the caller already knows read. */
+const storeOf = (bytes: Uint8Array) => {
+  const read = readPptx(bytes);
+  return read.ok
+    ? Effect.succeed(openStore(read.pkg))
+    : Effect.die(new Error(`A kept deck didn't read: ${read.error.reason}`));
+};
+
+/** That store and a host over it. */
 const openBytes = Effect.fn(function* (
   bytes: Uint8Array,
   epoch = randomUUID(),
@@ -267,10 +275,7 @@ const openBytes = Effect.fn(function* (
   slideIdsAbove?: number,
 ) {
   const { measurer } = yield* SlidesLibrary;
-  const read = readPptx(bytes);
-  if (!read.ok)
-    return yield* Effect.die(new Error(`A kept deck didn't read: ${read.error.reason}`));
-  const store = openStore(read.pkg);
+  const store = yield* storeOf(bytes);
   const { host, executeAdmitted } = hostOver(store, yield* measurer, slideIdsAbove);
   return {
     epoch,
@@ -878,7 +883,11 @@ export const previewOf = Effect.fn(function* (
   const deck = yield* find(ref);
   const isCover = slideId === undefined;
   const draw = Effect.gen(function* () {
-    const { package: pkg } = (yield* liveOf(open, deck)).store;
+    // A deck opened for its cover alone would stay in memory for the run.
+    const live = isCover ? (yield* Ref.get(open.decks)).get(deck.id) : yield* liveOf(open, deck);
+    const file = Effect.promise(() => readFile(deckFile(folder(deck.id))));
+    const { package: pkg } =
+      live?.store ?? (yield* Effect.flatMap(file, (bytes) => storeOf(new Uint8Array(bytes))));
     const info = presentationInfo(pkg);
     const slideCount = info.slides.length;
     if (slideCount === 0) {
@@ -904,6 +913,8 @@ export const previewOf = Effect.fn(function* (
       PREVIEW_WIDTH,
     );
     if (!painted || !target) return yield* new SlideNotFound({ slide: slideId ?? "" });
+    // Opening the deck later would remove the pictures written here.
+    if (painted.files.length > 0) yield* liveOf(open, deck);
     yield* keepPictures(painted.files);
     return {
       deck: deck.id,
