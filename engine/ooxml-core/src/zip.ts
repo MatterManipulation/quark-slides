@@ -9,7 +9,7 @@
 
 import { inflateSync, strFromU8, unzipSync } from 'fflate';
 import { normalizePartName, partNameKey, zipItemName } from './opc-names.ts';
-import { type PackedEntry, writeZipEntriesSteps, type ZipContent } from './zip-write.ts';
+import { isPacked, type PackedEntry, writeZipEntriesSteps, type ZipContent } from './zip-write.ts';
 
 /**
  * Why a zip was refused at the trust boundary.
@@ -396,7 +396,7 @@ function* writeReadable(entries: ReadonlyMap<string, ZipContent>): Generator<voi
   const named = new Map<string, ZipContent>();
   const views = new Set<ZipContent>();
   for (const [name, data] of entries) {
-    const view = data instanceof Uint8Array && views.has(data) ? data.subarray() : data;
+    const view = !isPacked(data) && views.has(data) ? data.subarray() : data;
     views.add(view);
     named.set(name, view);
   }
@@ -424,9 +424,9 @@ function* writeReadable(entries: ReadonlyMap<string, ZipContent>): Generator<voi
     for (const [gain, name] of savings) {
       const data = named.get(name)!;
       const whole =
-        data instanceof Uint8Array
-          ? data
-          : inflateSync(data.compressed, { out: new Uint8Array(data.size) });
+        isPacked(data)
+          ? inflateSync(data.compressed, { out: new Uint8Array(data.size) })
+          : data;
       named.set(name, whole);
       forced.add(whole);
       missing -= gain;

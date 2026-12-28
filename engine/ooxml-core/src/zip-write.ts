@@ -100,6 +100,9 @@ export interface PackedEntry {
 /** What an entry is written from: its bytes, or its data as another archive holds it. */
 export type ZipContent = Uint8Array | PackedEntry;
 
+/** Told by its fields: bytes made in another realm are no `instanceof Uint8Array` here. */
+export const isPacked = (content: ZipContent): content is PackedEntry => 'compressed' in content;
+
 interface WrittenEntry extends PackedEntry {
   readonly name: Uint8Array;
   readonly utf8: boolean;
@@ -140,12 +143,13 @@ export function* writeZipEntriesSteps(
     const name = encoder.encode(entryName);
     if (name.length > 0xffff) throw new Error(`ZIP entry name is too long: ${entryName}`);
     let packed: PackedEntry;
-    if (data instanceof Uint8Array) {
+    if (isPacked(data)) packed = data;
+    else {
       const crc = yield* checksumInSlices(data);
       const stored = store(data);
       const compressed = stored ? data : yield* compress(data);
       packed = { method: stored ? 0 : 8, crc, size: data.length, compressed };
-    } else packed = data;
+    }
     written.push({ ...packed, name, utf8: name.length !== entryName.length, offset });
     offset += 30 + name.length + packed.compressed.length;
     centralLength += 46 + name.length;
