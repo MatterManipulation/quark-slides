@@ -16,12 +16,18 @@ export interface Opened {
 /** Entries stay compressed, so a save copies them. One whose data doesn't match the size and
  * checksum its file gives is kept as the bytes it was read as, and written anew. */
 export const opened = (pkg: PptxPackage, bytes: Uint8Array): Opened => {
-  const read = unzipSync(bytes);
+  const held = (entry: string) => {
+    const name = normalizePartName(entry);
+    const part = name.ok ? pkg.parts.get(name.partName) : undefined;
+    return part?.kind === "binary" ? part.bytes : undefined;
+  };
+  // Not the binary parts, which the package holds already, nor folders, which aren't parts.
+  const read = unzipSync(bytes, { filter: ({ name }) => !name.endsWith("/") && !held(name) });
   const entries = new Map<string, ZipContent>();
   for (const [entry, packed] of packedEntries(bytes)) {
     const name = normalizePartName(entry);
     if (!name.ok) continue;
-    const data = read[entry];
+    const data = held(entry) ?? read[entry];
     const sound = data.length === packed.size && crc32(data) === packed.crc;
     entries.set(name.partName, sound ? packed : data);
   }

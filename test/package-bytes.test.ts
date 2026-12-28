@@ -62,18 +62,19 @@ const streamed = () => {
   return new Uint8Array(Buffer.concat(chunks));
 };
 
-/** The deck with a checksum that isn't the picture's, so that entry can't be copied as it lies. */
-const mislabelled = () => {
-  const bytes = deck.slice();
-  const at = records(bytes).find(({ name }) => name === picture)?.start;
-  if (at === undefined) throw new Error("The deck has a picture");
-  bytes[at + 16] ^= 0xff;
+/** `bytes` with one byte of `entry`'s directory record, `at` its start, made wrong. */
+const mislabelled = (bytes: Uint8Array, entry: string, at: number) => {
+  const start = records(bytes).find(({ name }) => name === entry)?.start;
+  if (start === undefined) throw new Error(`The deck has ${entry}`);
+  bytes[start + at] ^= 0xff;
   return bytes;
 };
+const withFolder = () => zipSync({ ...unzipSync(deck), "ppt/": new Uint8Array() });
 
 it.each([
   ["with sizes after the data", streamed],
-  ["with a wrong checksum", mislabelled],
+  ["with a wrong checksum", () => mislabelled(deck.slice(), picture, 16)],
+  ["with a folder packed an unknown way", () => mislabelled(withFolder(), "ppt/", 10)],
 ])("a change to a deck zipped %s keeps every other part's bytes", (_, made) => {
   const saved = moved(made());
   const before = unzipSync(deck);
