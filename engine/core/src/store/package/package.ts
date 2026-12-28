@@ -6,7 +6,13 @@
 // and re-emitted byte-identical. Nothing here fetches anything: external relationship targets
 // are recorded, never resolved.
 
-import { readZip, writeZip, DEFAULT_ZIP_LIMITS, type ZipLimits } from '@eigenpal/ooxml-core';
+import {
+  readZip,
+  writeZip,
+  DEFAULT_ZIP_LIMITS,
+  type ZipContent,
+  type ZipLimits,
+} from '@eigenpal/ooxml-core';
 import {
   resolveInternalTarget,
   validateExternalTarget,
@@ -405,14 +411,20 @@ function deferrableKind(partName: string, types: ContentTypeIndex): 'slide' | 'n
  * bytes own an `ArrayBuffer`, so they are a valid `BlobPart` as they are. A deferred part that
  * has not been read parses here; one that did not parse refuses the write (it throws), so a
  * stand-in never leaves the session.
+ *
+ * `kept` gives a part's entry in the file it was read from, to write instead. It is asked only
+ * for parts that no repair here changes.
  */
-export function writePptx(pkg: PptxPackage): Uint8Array<ArrayBuffer> {
+export function writePptx(
+  pkg: PptxPackage,
+  kept: (part: PackagePart) => ZipContent | undefined = () => undefined
+): Uint8Array<ArrayBuffer> {
   for (const part of pkg.parts.values()) {
     if (isDeferredPending(part) && part.kind === 'xml') void part.xml;
     if (holdsStandIn(part)) throw new Error(`writePptx: ${part.partName} did not parse`);
   }
   const encoder = new TextEncoder();
-  const entries = new Map<string, Uint8Array>();
+  const entries = new Map<string, ZipContent>();
   // [Content_Types].xml first: some readers sniff the first entry.
   const ordered = [...savedPictureParts(pkg).values()].sort((a, b) =>
     a.partName === CONTENT_TYPES_PART ? -1 : b.partName === CONTENT_TYPES_PART ? 1 : 0
@@ -422,21 +434,24 @@ export function writePptx(pkg: PptxPackage): Uint8Array<ArrayBuffer> {
   // changed leaves with no empty time node list or build list in it (`repairTimingRoot`), and
   // a slide leaves with one transition, before its timing (`repairTransitionRoot`).
   const main = mainPresentationPart(pkg);
-  for (const part of ordered)
+  for (const part of ordered) {
+    if (part.kind !== 'xml') {
+      entries.set(part.partName, kept(part) ?? part.bytes);
+      continue;
+    }
+    const was = part.xml.root;
+    const root =
+      part.partName === main
+        ? (repairedPresentationRoot(pkg) ?? was)
+        : isSlideRoot(was)
+          ? repairTransitionRoot(repairTimingRoot(was))
+          : was;
     entries.set(
       part.partName,
-      part.kind === 'xml'
-        ? encoder.encode(
-            serializeXmlPart(
-              part.partName === main
-                ? { ...part.xml, root: repairedPresentationRoot(pkg) ?? part.xml.root }
-                : isSlideRoot(part.xml.root)
-                  ? { ...part.xml, root: repairTransitionRoot(repairTimingRoot(part.xml.root)) }
-                  : part.xml
-            )
-          )
-        : part.bytes
+      (root === was ? kept(part) : undefined) ??
+        encoder.encode(serializeXmlPart({ ...part.xml, root }))
     );
+  }
   const zip = writeZip(entries);
   // The archive is a fresh allocation, so its buffer is an `ArrayBuffer`; copy if it ever is not.
   return zip.buffer instanceof ArrayBuffer ? (zip as Uint8Array<ArrayBuffer>) : new Uint8Array(zip);

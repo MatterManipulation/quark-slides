@@ -1,5 +1,5 @@
 // Adapted from docx-editor/packages/core/src/store/package/zip-write.ts at 7cd3776a (EigenPal).
-// It also holds fixes that DOCX Editor does not have yet: P6.
+// It also holds what DOCX Editor does not have yet: P6, and packed entries.
 // Keep it equal to that file plus those fixes.
 // Deterministic ZIP writing in steps.
 //
@@ -88,14 +88,21 @@ function dosDateTime(mtime: Date): number {
   );
 }
 
-interface WrittenEntry {
-  readonly name: Uint8Array;
-  readonly utf8: boolean;
+/** An entry's data as an archive holds it: another archive takes it without deflating again. */
+export interface PackedEntry {
   /** 0 stored, 8 deflated. */
   readonly method: 0 | 8;
   readonly crc: number;
   readonly size: number;
   readonly compressed: Uint8Array;
+}
+
+/** What an entry is written from: its bytes, or its data as another archive holds it. */
+export type ZipContent = Uint8Array | PackedEntry;
+
+interface WrittenEntry extends PackedEntry {
+  readonly name: Uint8Array;
+  readonly utf8: boolean;
   readonly offset: number;
 }
 
@@ -114,11 +121,12 @@ function writeSharedFields(view: DataView, at: number, entry: WrittenEntry, time
 /**
  * Write `entries` (ZIP entry name -> bytes) as a deflated archive, yielding between slices. An
  * entry for which `store` returns true is stored as it is, as `zipSync` stores a level-0 entry.
+ * A packed entry's data is copied under a header of its own.
  *
  * @internal `compress` is replaceable so tests can prove the layout against `zipSync`.
  */
 export function* writeZipEntriesSteps(
-  entries: ReadonlyMap<string, Uint8Array>,
+  entries: ReadonlyMap<string, ZipContent>,
   mtime: Date,
   compress: ZipEntryCompressor = deflateInSlices,
   store: (data: Uint8Array) => boolean = () => false
@@ -131,19 +139,15 @@ export function* writeZipEntriesSteps(
   for (const [entryName, data] of entries) {
     const name = encoder.encode(entryName);
     if (name.length > 0xffff) throw new Error(`ZIP entry name is too long: ${entryName}`);
-    const crc = yield* checksumInSlices(data);
-    const stored = store(data);
-    const compressed = stored ? data : yield* compress(data);
-    written.push({
-      name,
-      utf8: name.length !== entryName.length,
-      method: stored ? 0 : 8,
-      crc,
-      size: data.length,
-      compressed,
-      offset,
-    });
-    offset += 30 + name.length + compressed.length;
+    let packed: PackedEntry;
+    if (data instanceof Uint8Array) {
+      const crc = yield* checksumInSlices(data);
+      const stored = store(data);
+      const compressed = stored ? data : yield* compress(data);
+      packed = { method: stored ? 0 : 8, crc, size: data.length, compressed };
+    } else packed = data;
+    written.push({ ...packed, name, utf8: name.length !== entryName.length, offset });
+    offset += 30 + name.length + packed.compressed.length;
     centralLength += 46 + name.length;
   }
   if (written.length > 0xffff || offset + centralLength > 0xffffffff)
