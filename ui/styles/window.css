@@ -694,6 +694,9 @@
   /* The window asks for the list's height each time another slide is shown: without this the
      browser lays out every slide's live picture again to answer. */
   contain: size;
+  /* Its own layer: without this the browser goes through every piece of every slide's picture for
+     each frame of the window, on a screen of ordinary density. */
+  will-change: scroll-position;
 }
 .slides-list[data-strip] {
   flex-direction: row;
