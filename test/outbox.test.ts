@@ -9,7 +9,7 @@ type Answer = Awaited<ReturnType<Send>>;
 
 const notes = (text: string): PersonEdit => ({ kind: "notes", slide: "256", text });
 const lost: Answer = { outcome: "unknown", problem: { message: "The call was cut." } as never };
-const done: Answer = { outcome: "answered", ok: true, value: { revision: 1 } };
+const done: Answer = { outcome: "answered", ok: true, value: { epoch: "e1", revision: 1 } };
 
 /** A computer's call that holds each ask until the test answers it. */
 const held = () => {

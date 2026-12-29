@@ -1,5 +1,5 @@
 import { Button, Icon, TextAreaField, Tooltip } from "@matter/ui";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import { notesText } from "../engine/core/src/automation/commands/notes-commands.ts";
 import type { OpenDeck } from "./open-deck.js";
 import { outbox } from "./outbox.js";
@@ -34,15 +34,15 @@ export function Notes({
   open,
   slide,
   index,
-  revision,
+  at,
   shut,
   setShut,
 }: {
   open: Pick<OpenDeck, "on" | "deck" | "replica">;
   slide: string;
   index: number;
-  /** The backend's revision, which moves when the deck's notes may have. */
-  revision: number;
+  /** The backend's epoch and revision, which move when the deck's notes may have. */
+  at: string;
   shut: boolean;
   setShut(shut: boolean): void;
 }) {
@@ -58,14 +58,17 @@ export function Notes({
   /** What was typed and hasn't gone out yet, with the slide it was typed for. */
   const unsent = useRef<{ slide: string; index: number; text: string }>(undefined);
   const shown = draft ?? stored;
+  const lane = useSyncExternalStore(outbox.subscribe, () => outbox.lane(open.on, open.deck));
 
   useEffect(() => {
     // Once the deck holds what was typed, or the person left with nothing left to send and
-    // nothing on its way, the field shows the deck's again.
+    // nothing on its way or not here yet, the field shows the deck's again.
+    void [at, lane];
     if (draft === undefined || typing) return;
     const done =
       draft === sent.current &&
       !refused &&
+      open.replica.caughtUp() &&
       !outbox
         .pending(open.on, open.deck)
         .some((edit) => edit.kind === "notes" && edit.slide === slide);
@@ -73,7 +76,7 @@ export function Notes({
     setDraft(undefined);
     base.current = undefined;
     sent.current = undefined;
-  }, [stored, draft, typing, refused, open.on, open.deck, slide]);
+  }, [stored, draft, typing, refused, at, lane, open, slide]);
   // Another slide: what was typed for the last one and not sent yet goes first, against the
   // notes it was typed on, and the field starts afresh.
   const leave = useEffectEvent(() => {
@@ -99,8 +102,6 @@ export function Notes({
       }),
     [open.on, open.deck, slide],
   );
-  // The deck's notes are read anew as its revision moves.
-  void revision;
 
   const send = (text: string, on: { slide: string; index: number } = { slide, index }) => {
     clearTimeout(timer.current);

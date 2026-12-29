@@ -279,8 +279,9 @@ function keepInside(
 }
 
 /**
- * The slide background: one rectangle, or the images of a tiled picture (`tiledPictureContent`)
- * in the slide's viewport. Both carry `data-kind="background"`.
+ * The slide background: one rectangle, or a picture's image or tiles (`tiledPictureContent`) in the
+ * slide's viewport. Both carry `data-kind="background"`. A picture is not a pattern where it can
+ * be an image: a browser takes many times longer to draw a pattern of the slide's size.
  */
 export function paintBackground(
   doc: Document,
@@ -289,7 +290,12 @@ export function paintBackground(
   height: number,
   ctx: PaintContext
 ): SVGElement {
-  const content = tiledPictureContent(fill, width, height, ctx);
+  const stretched = fill.type === 'picture' && !(fill.mode === 'tile' && fill.tile);
+  const url = stretched ? pictureUrl(ctx, fill) : undefined;
+  const content =
+    stretched && url
+      ? pictureImage(doc, ctx.defs, fill, url, width, height)
+      : tiledPictureContent(fill, width, height, ctx);
   if (content)
     return svg(doc, 'svg', { width, height, overflow: 'hidden', 'data-kind': 'background' }, [
       content,
