@@ -6,7 +6,8 @@
 // write are the editor's own (`commands/notes-commands.ts`): paragraphs (`a:p`,
 // `CT_TextParagraph`, Part 1, 21.1.2.2.6) and line breaks (`a:br`, `CT_TextLineBreak`, Part 1,
 // 21.1.2.2.1) read as `\n`, and each line of a write becomes a paragraph. A slide with no notes
-// slide gets one, with a relationship to the Notes Master part (Part 1, 13.3.4).
+// slide gets one, with a relationship to the Notes Master part (Part 1, 13.3.4), which a
+// presentation with none gets too.
 
 import { isValidXmlText } from '../store/index.ts';
 import { CommandRefusal } from './commands/op-batch.ts';
@@ -45,12 +46,6 @@ export function setSlideNotes(ctx: PlanContext, ref: AutomationRef, text: string
   } catch (e) {
     // Content the presentation lacks is unsupported content, not a refused transaction.
     const detail = e instanceof CommandRefusal && e.reason === 'errors.unsupported' && e.detail;
-    if (detail === 'no notes master')
-      throw new AutomationFailure(
-        'unsupported-content',
-        'the presentation has no notes master',
-        'notes-master'
-      );
     if (detail === 'notes without a body placeholder')
       throw new AutomationFailure(
         'unsupported-content',

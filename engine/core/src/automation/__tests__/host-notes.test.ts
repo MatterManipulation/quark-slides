@@ -4,8 +4,19 @@
 // (13.3.5).
 
 import { describe, expect, test } from 'vitest';
-import { buildPptx } from '../../../../fixtures/builder.ts';
-import { readPptx } from '../../store/index.ts';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { buildPptx, withoutNotesMaster } from '../../../../fixtures/builder.ts';
+import { packageIntegrity } from '../../../../fixtures/package-integrity.ts';
+import {
+  attr,
+  child,
+  elements,
+  presentationInfo,
+  readPptx,
+  REL,
+  relationshipsOf,
+  xmlPartOf,
+} from '../../store/index.ts';
 import {
   createServerAutomationHost,
   type AutomationHandle,
@@ -44,7 +55,70 @@ function slides(host: AutomationHost): readonly AutomationHandle[] {
 const notes = (host: AutomationHost, slide: AutomationHandle) =>
   ok(host, [{ op: 'readSlideNotes', slide }])[0];
 
+/** Two slides, no notes, and no notes master; `patch` changes `ppt/presentation.xml` and its rels. */
+function bare(patch: (xml: string) => string = (xml) => xml): Uint8Array {
+  const slide = { layout: 'blank' as const, shapes: '' };
+  const files = unzipSync(withoutNotesMaster(buildPptx({ slides: [slide, slide] })));
+  for (const name of ['ppt/presentation.xml', 'ppt/_rels/presentation.xml.rels'])
+    files[name] = strToU8(patch(strFromU8(files[name]!)));
+  return zipSync(files);
+}
+
+function saved(host: AutomationHost): Uint8Array {
+  const out = host.save();
+  if (!out.ok) throw new Error(out.error.code);
+  return out.bytes;
+}
+
+/** The whole package, and what its presentation lists right after its slide masters. */
+function whole(bytes: Uint8Array) {
+  const { pkg, issues } = packageIntegrity(bytes);
+  expect(issues).toEqual([]);
+  const info = presentationInfo(pkg!);
+  const lists = elements(xmlPartOf(pkg!, info.presentationPart)!.root).map((el) => el.local);
+  const masters = [...pkg!.parts.keys()].filter((name) => /notesMaster\d+\.xml$/.test(name));
+  return { pkg: pkg!, info, lists, masters };
+}
+
 describe('automation host: speaker notes', () => {
+  test('the first note of a deck with no notes master adds one, and the next note uses it', () => {
+    const host = open(bare());
+    ok(host, [{ op: 'setSlideNotes', slide: slides(host)[1]!, text: 'Say this' }]);
+    const first = whole(saved(host));
+    // `p:notesMasterIdLst` comes right after `p:sldMasterIdLst` (ECMA-376 Part 1, 19.2.1.26).
+    expect(first.lists.slice(0, 3)).toEqual(['sldMasterIdLst', 'notesMasterIdLst', 'sldIdLst']);
+    const [master] = first.masters;
+    expect(first.info.notesMasterPart).toBe(master);
+    // A notes master has a theme of its own (13.3.4), and the notes name it and their slide.
+    const themeOf = (part: string) =>
+      relationshipsOf(first.pkg, part).find((r) => r.type === REL.theme)?.target;
+    expect(themeOf(master!)).toBeDefined();
+    expect(themeOf(master!)).not.toBe(first.info.slides[1]!.themePart);
+    const { notesPart, partName } = first.info.slides[1]!;
+    expect(relationshipsOf(first.pkg, notesPart!).map((r) => r.target)).toEqual([master, partName]);
+
+    const again = open(saved(host));
+    ok(again, [{ op: 'setSlideNotes', slide: slides(again)[0]!, text: 'And this' }]);
+    expect(whole(saved(again)).masters).toEqual([master]);
+    expect(slides(again).map((slide) => notes(again, slide))).toEqual([
+      { kind: 'text', text: 'And this' },
+      { kind: 'text', text: 'Say this' },
+    ]);
+  });
+
+  test('a notes master list that names no part is replaced by one that does', () => {
+    const list = '<p:notesMasterIdLst><p:notesMasterId r:id="rId99"/></p:notesMasterIdLst>';
+    const host = open(bare((xml) => xml.replace('</p:sldMasterIdLst>', `$&${list}`)));
+    ok(host, [{ op: 'setSlideNotes', slide: slides(host)[0]!, text: 'Say this' }]);
+    const { pkg, info, lists, masters } = whole(saved(host));
+    expect(lists.filter((name) => name === 'notesMasterIdLst')).toHaveLength(1);
+    const root = xmlPartOf(pkg, info.presentationPart)!.root;
+    const entries = elements(child(root, 'p:notesMasterIdLst')).map((el) => attr(el, 'r:id'));
+    expect(entries).toHaveLength(1);
+    expect(entries).not.toContain('rId99');
+    expect(info.notesMasterPart).toBe(masters[0]);
+  });
+
   test('reads, edits, and creates the notes slide, and the notes survive save and reopen', () => {
     const host = open();
     const [first, second] = slides(host);

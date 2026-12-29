@@ -18,6 +18,7 @@ import {
   type PptxPackage,
 } from '../../store/index.ts';
 import type { NotesFormat, NotesParagraph, NotesRun, TextPoint } from '../../contracts/neutral.ts';
+import { notesMasterOf } from './notes-master.ts';
 import { CommandRefusal, type OpBatch } from './op-batch.ts';
 import { addOverride, addRelationship, freePartName, XML_DECL } from './package-edits.ts';
 import { NS_DECL, SP_TREE_HEAD, slideRef } from './slide-commands.ts';
@@ -162,9 +163,10 @@ function editBody(batch: OpBatch, part: string, bodyId: string, before: string, 
 }
 
 /**
- * Set the speaker notes of slide `index`, creating the notes slide when it is missing. Only
- * the changed text is rewritten, so formatted runs keep their formatting. Line breaks in the
- * text become paragraphs; characters XML cannot hold are removed.
+ * Set the speaker notes of slide `index`, creating the notes slide when it is missing, and the
+ * notes master with it in a deck that has none. Only the changed text is rewritten, so
+ * formatted runs keep their formatting. Line breaks in the text become paragraphs; characters
+ * XML cannot hold are removed.
  */
 export function setNotes(
   batch: OpBatch,
@@ -182,8 +184,7 @@ export function setNotes(
     return;
   }
   if (!text) return;
-  const info = presentationInfo(batch.pkg);
-  if (!info.notesMasterPart) throw new CommandRefusal('errors.unsupported', 'no notes master');
+  const notesMaster = notesMasterOf(batch);
   const notesName = freePartName(batch, '/ppt/notesSlides/notesSlide', '.xml');
   batch.push({
     op: 'addPart',
@@ -197,7 +198,7 @@ export function setNotes(
   });
   // The text goes in through the text model as nodes, never through the XML template.
   editBody(batch, notesName, notesBody(batch.pkg, notesName)!.id, '', text);
-  addRelationship(batch, notesName, REL.notesMaster, info.notesMasterPart);
+  addRelationship(batch, notesName, REL.notesMaster, notesMaster);
   addRelationship(batch, notesName, REL.slide, ref.partName);
   addOverride(batch, notesName, CONTENT_TYPE.notesSlide);
   addRelationship(batch, ref.partName, REL.notesSlide, notesName);

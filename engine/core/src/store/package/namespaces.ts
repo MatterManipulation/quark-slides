@@ -90,5 +90,7 @@ export const CONTENT_TYPE = Object.freeze({
     'application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml',
   slide: 'application/vnd.openxmlformats-officedocument.presentationml.slide+xml',
   notesSlide: 'application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml',
+  notesMaster: 'application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml',
+  theme: 'application/vnd.openxmlformats-officedocument.theme+xml',
   relationships: 'application/vnd.openxmlformats-package.relationships+xml',
 });

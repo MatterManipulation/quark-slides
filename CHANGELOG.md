@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A phone held sideways, or any short window, gives the slide all the height: the slides are a narrow rail beside it, the deck's row is one line with the zoom and the speaker notes, and notes, comments and versions open beside the slide. The slide is always fitted whole, however little room it has, and so is a slide show's and the presenter view's.
+- Speaker notes can be written in any deck: one that never had notes, as many made by other programs, took none, and words typed on a slide just before them weren't saved either.
 
 ## 0.1.0
 
