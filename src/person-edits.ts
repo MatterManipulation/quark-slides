@@ -14,6 +14,7 @@ import {
   ensureContentType,
   freePartName,
 } from "../engine/core/src/automation/commands/package-edits.ts";
+import { isStructureMarkSpec } from "../engine/core/src/automation/commands/table-edit-marks.ts";
 import { cNvPrOf, isShape, shapesIn } from "../engine/core/src/automation/targets.ts";
 import {
   attr,
@@ -76,7 +77,8 @@ export const specKey = (spec: NodeSpec | null | undefined): string =>
 
 /** Serializes `spec` with each `r:*` relationship attribute that resolves to binary media
  * replaced by its bytes, so pictures compare equal across relationship-id rewrites while any
- * change to the picture's bytes, crop, box or attributes still differs. */
+ * change to the picture's bytes, crop, box or attributes still differs. The engine's mark of a
+ * table whose rows or columns changed is left out: a store drops it as it opens. */
 const specKeyWithMedia = (
   spec: NodeSpec | null | undefined,
   mediaOfId: (rId: string) => string | undefined,
@@ -96,7 +98,9 @@ const specKeyWithMedia = (
       };
     }),
     nsDecls: node.nsDecls ?? [],
-    children: (node.children ?? []).map((child) => ("text" in child ? child : normalize(child))),
+    children: (node.children ?? [])
+      .filter((child) => "text" in child || !isStructureMarkSpec(child))
+      .map((child) => ("text" in child ? child : normalize(child))),
   });
   return specKey(normalize(spec));
 };

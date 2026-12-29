@@ -10,6 +10,7 @@ import { createStoreAutomationHost } from "../engine/core/src/automation/server-
 import { collaborationPort } from "../engine/core/src/editor/modules.ts";
 import {
   type PptxDocumentStore,
+  type PptxPackage,
   presentationInfo,
   readPptx,
   type StoreChange,
@@ -224,6 +225,41 @@ function twoBoxesGrouped() {
   return { bytes, part, sldId, left: left ?? "", right: right ?? "", group };
 }
 
+/** The window's own editor over the backend's opening bytes, following it as a window does. */
+async function editorOver(bytes: Uint8Array) {
+  const { createPptxEditor } = await import("../engine/core/src/editor/pptx-editor.ts");
+  const backend = backendOver(bytes);
+  let pending: PersonEdit[] = [];
+  const replica = new DeckReplica({
+    deck: "deck",
+    epoch: "e1",
+    revision: 0,
+    base: readPptxOrThrow(bytes),
+    outlet: { pending: () => pending, put: (edits) => pending.push(...edits) },
+    sessionId: "window-1",
+  });
+  const editor = createPptxEditor({
+    modules: [{ id: "collaboration", collaboration: { session: replica } }],
+    substitutes: false,
+  });
+  await editor.load(bytes.slice());
+  return {
+    editor,
+    replica,
+    backend,
+    /** The slide's things as the window shows them, or as `pkg` has them. */
+    things: (pkg = replica.shown) => thingsOf(pkg, presentationInfo(pkg).slides[0]?.partName ?? ""),
+    /** What waits is answered, and the backend's commits come after. */
+    deliver() {
+      const sent = pending;
+      pending = [];
+      expect(backend.take(sent)).toBeUndefined();
+      const last = backend.changes.at(-1)?.revision ?? 0;
+      expect(replica.follow("e1", last, backend.changes)).toBe(true);
+    },
+  };
+}
+
 describe("the window's copy of a deck", () => {
   it("reads typing as an edit of the thing's text, by the file's ids", () => {
     const bytes = deckBytes();
@@ -425,6 +461,73 @@ describe("the window's copy of a deck", () => {
     expect(
       things.filter((each) => each.id === left || each.id === right).map((each) => textIn(each.el)),
     ).toEqual(["Left", "Right"]);
+  });
+
+  it("undoes a table's new row after typing in it, and all before it", async () => {
+    const seed = openStore(readPptxOrThrow(deckBytes()));
+    const sldId = presentationInfo(seed.package).slides[0]?.sldId ?? "";
+    const added = createStoreAutomationHost(seed).execute({
+      operations: [
+        { op: "getSlide", key: { id: sldId } },
+        {
+          op: "addShape",
+          container: { result: 0 },
+          shape: { kind: "table", rows: 2, columns: 2, values: [["A"], ["B"]] },
+        },
+      ],
+    });
+    if (!added.ok) throw new Error(JSON.stringify(added.results));
+    const { editor, replica, backend, deliver, things } = await editorOver(
+      writePptx(packageForSave(seed.package)),
+    );
+    const table = things().find((each) => each.el.local === "graphicFrame")?.el.id ?? "";
+    const typesIn = (row: number, text: string) => {
+      const at = { paragraph: 0, offset: 0 };
+      const cell = { row, column: 0 };
+      editor.setSelection({ kind: "text", nodeId: table, cell, anchor: at, focus: at });
+      expect(editor.input("text", text).ok).toBe(true);
+      deliver();
+    };
+    const texts = () => [
+      textIn(things().at(-1)?.el),
+      textIn(things(backend.store.package).at(-1)?.el),
+    ];
+    typesIn(0, "1");
+    expect(editor.exec({ type: "insertRow", where: "below" }).ok).toBe(true);
+    deliver();
+    typesIn(1, "2");
+    expect(texts()).toEqual(["1A2B", "1A2B"]);
+    for (const text of ["1AB", "1AB", "AB"]) {
+      expect(replica.undo()).toBe(true);
+      deliver();
+      expect(texts()).toEqual([text, text]);
+    }
+    for (const text of ["1AB", "1AB", "1A2B"]) {
+      expect(replica.redo()).toBe(true);
+      deliver();
+      expect(texts()).toEqual([text, text]);
+    }
+    editor.destroy();
+  });
+
+  it("redoes a copy where it was: in its group, right in front of what it copies", async () => {
+    const { bytes, left, group } = twoBoxesGrouped();
+    const { editor, replica, backend, deliver, things } = await editorOver(bytes);
+    const nodeOf = (id: string) => things().find((each) => each.id === id)?.el.id ?? "";
+    const places = (pkg?: PptxPackage) => things(pkg).map((each) => [each.id, each.group]);
+    editor.setSelection({ kind: "shapes", nodeIds: [nodeOf(left)], group: nodeOf(group) });
+    const before = places();
+    expect(editor.exec({ type: "duplicate" }).ok).toBe(true);
+    deliver();
+    const copied = places();
+    expect(copied).toHaveLength(before.length + 1);
+    expect(replica.undo()).toBe(true);
+    deliver();
+    expect([places(), places(backend.store.package)]).toEqual([before, before]);
+    expect(replica.redo()).toBe(true);
+    deliver();
+    expect([places(), places(backend.store.package)]).toEqual([copied, copied]);
+    editor.destroy();
   });
 
   it("undoes and redoes Replace picture across backend rId rewrites, and still refuses if an agent changed it", async () => {
