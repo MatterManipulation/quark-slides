@@ -9,11 +9,20 @@ import { expect, it } from "@effect/vitest";
 import { runQuark } from "@matter/testing";
 import * as Effect from "effect/Effect";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
+import { PNG } from "pngjs";
 import { openStore } from "../engine/core/src/automation/commands/open-store.ts";
-import { presentationInfo, readPptx } from "../engine/core/src/store/index.ts";
-import { partNow, thingsOf } from "../src/person-edits.js";
+import { createStoreAutomationHost } from "../engine/core/src/automation/server-host.ts";
+import { createPptxEditor } from "../engine/core/src/editor/pptx-editor.ts";
+import {
+  type PptxPackage,
+  presentationInfo,
+  readPptx,
+  writePptx,
+} from "../engine/core/src/store/index.ts";
+import { editsOf, partNow, slideMark, thingsOf } from "../src/person-edits.js";
 import { Decks, Tools } from "../src/service.js";
-import { addSteps, duplicateSteps } from "../ui/slide-steps.js";
+import { DeckReplica } from "../ui/replica.js";
+import { addSteps, deleteSteps, duplicateSteps } from "../ui/slide-steps.js";
 import { edit, fill, layoutId, quarkFolder, scratch } from "./support.js";
 
 const yes = () => runQuark({ folder: quarkFolder, answer: () => "confirmed" });
@@ -32,6 +41,17 @@ const threeSlides = (quark: Effect.Success<ReturnType<typeof yes>>) =>
     for (const [at, slide] of slides.entries())
       yield* fill(quark, made.deck, slide.id, `Slide ${at + 1}`);
     return { deck: made.deck, slides: slides.map((slide) => slide.id) };
+  });
+
+/** A window's session on `base`, which numbers what it makes as a window does. */
+const windowOn = (base: PptxPackage) =>
+  new DeckReplica({
+    deck: "deck",
+    epoch: "e1",
+    revision: 0,
+    base,
+    outlet: { pending: () => [], put: () => {} },
+    sessionId: "window-1",
   });
 
 /** The deck's file as it is now, opened as the window opens it. */
@@ -214,6 +234,100 @@ it.effect(
       const notesRefused = yield* send("undo-notes", noted.back).pipe(Effect.flip);
       expect(notesRefused).toMatchObject({ code: "EDIT_UNKEPT", why: "changed" });
       expect(yield* ids()).toContain(withNotes);
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it("a slide's mark is the same however its pictures are numbered, and moves with a picture's bytes, its place and the notes", () => {
+  const picture = (shade: number) => {
+    const png = new PNG({ width: 2, height: 2 });
+    png.data.fill(shade);
+    return PNG.sync.write(png).toString("base64");
+  };
+  /** A slide with a picture for each of `shades`, whose relationship ids count from `first`. */
+  const deck = (shades: readonly number[], first: number, notes = "Say hello") => {
+    const read = readPptx(
+      new Uint8Array(readFileSync(join(import.meta.dirname, "../assets/blank.pptx"))),
+    );
+    if (!read.ok) throw new Error("reads");
+    const store = openStore(read.pkg);
+    const slide = { result: 0 };
+    const made = createStoreAutomationHost(store).execute({
+      operations: [
+        { op: "addSlide" },
+        { op: "setSlideNotes", slide, text: notes },
+        ...shades.map((shade) => ({
+          op: "addShape" as const,
+          container: slide,
+          shape: { kind: "picture" as const, base64: picture(shade) },
+        })),
+      ],
+    });
+    if (!made.ok) throw new Error(JSON.stringify(made.results));
+    const files = unzipSync(writePptx(store.package));
+    for (const name of Object.keys(files).filter((each) => /slides\/(_rels\/)?slide1\./.test(each)))
+      files[name] = strToU8(
+        strFromU8(files[name] ?? new Uint8Array()).replace(
+          /"rId(\d+)"/g,
+          (_, id) => `"rId${first + Number(id)}"`,
+        ),
+      );
+    const again = readPptx(zipSync(files));
+    if (!again.ok) throw new Error("reads again");
+    const id = presentationInfo(again.pkg).slides[0]?.sldId ?? "";
+    const mark = slideMark(again.pkg, id);
+    expect(mark).toEqual(expect.any(String));
+    return mark;
+  };
+  const mark = deck([10, 200], 0);
+  expect(deck([10, 200], 40)).toBe(mark);
+  expect(deck([10, 201], 0)).not.toBe(mark);
+  expect(deck([200, 10], 0)).not.toBe(mark);
+  expect(deck([10, 200], 0, "Say goodbye")).not.toBe(mark);
+});
+
+it.effect(
+  "a slide is deleted right after its picture was replaced, by another before the answer or by the same one after it",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const { deck, slides } = yield* threeSlides(quark);
+      const png = (shade: number) => {
+        const made = new PNG({ width: 2, height: 2 });
+        made.data.fill(shade);
+        return new Uint8Array(PNG.sync.write(made));
+      };
+      const path = join(yield* scratch, "photo.png");
+      yield* Effect.promise(() => writeFile(path, png(10)));
+      for (const [at, shade] of [200, 10].entries()) {
+        const slide = slides[at] ?? "";
+        yield* edit(quark, deck, [
+          { op: "getSlide", key: { id: slide }, ref: "s" },
+          { op: "addShape", container: { ref: "s" }, shape: { kind: "picture", path } },
+        ]);
+        // The window numbers the new picture its own way. The slide is the deck's first by now.
+        const pkg = yield* shown(quark, deck);
+        const picture = thingsOf(pkg, partOf(pkg, slide)).at(-1);
+        const editor = createPptxEditor({
+          modules: [{ id: "collaboration", collaboration: { session: windowOn(pkg) } }],
+          substitutes: false,
+        });
+        yield* Effect.promise(() => editor.load(writePptx(pkg)));
+        editor.setSelection({ kind: "shapes", nodeIds: [picture?.el.id ?? ""] });
+        const before = editor.session?.store.package ?? pkg;
+        const size = { mime: "image/png", width: 2, height: 2 };
+        expect(editor.exec({ type: "replaceImage", bytes: png(shade), ...size }).ok).toBe(true);
+        const after = editor.session?.store.package ?? pkg;
+        const edits = editsOf(before, after, [partOf(after, slide)]);
+        expect(edits).toHaveLength(1);
+        const { forward } = deleteSteps(after, [slide]);
+        editor.destroy();
+        const batches = at === 0 ? [[...edits, ...forward]] : [edits, forward];
+        for (const [n, batch] of batches.entries())
+          yield* quark.call(Decks.edit, { deck, changeId: `${slide}-${n}`, edits: batch });
+      }
+      const left = yield* quark.agent.call(Tools.outline, { deck });
+      expect(left.slides.map(({ id }) => id)).toEqual([slides[2]]);
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );

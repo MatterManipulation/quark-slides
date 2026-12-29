@@ -32,6 +32,7 @@ import {
   specOf,
   type XmlPart,
 } from "../engine/core/src/store/index.ts";
+import { bytesFingerprint } from "../engine/core/src/store/package/serialize.ts";
 
 /** Which part of a thing an edit sets: its text body, its place and size, or all of it. */
 export type Aspect = "text" | "box" | "whole";
@@ -442,13 +443,52 @@ export const reversed = (edit: ThingEdit, before: NodeSpec | null, at?: number):
   };
 };
 
+/** A slide's part with its relationship ids blank, and those ids in order. */
+const linksOf = (xml: XmlPart): Links => {
+  const known = links.get(xml);
+  if (known) return known;
+  const ids: string[] = [];
+  const blank = (el: Element): Element => ({
+    ...el,
+    attrs: el.attrs.map((a) => {
+      if (a.ns !== NS.r) return a;
+      ids.push(a.value);
+      return { ...a, value: "" };
+    }),
+    children: el.children.map((child) => (child.type === "text" ? child : blank(child))),
+  });
+  const made = { bare: { ...xml, root: blank(xml.root) }, ids };
+  links.set(xml, made);
+  return made;
+};
+interface Links {
+  readonly bare: XmlPart;
+  readonly ids: readonly string[];
+}
+const links = new WeakMap<XmlPart, Links>();
+
+/** What the relationship `id` of a slide leads to: a picture's bytes, else the id itself. */
+const linkMark = (pkg: PptxPackage, part: string, id: string): string => {
+  const target = relTarget(pkg, part, id);
+  const media = target ? pkg.parts.get(target) : undefined;
+  if (media?.kind !== "binary") return id;
+  const known = marks.get(media.bytes);
+  if (known) return known;
+  const made = bytesFingerprint(media.bytes);
+  marks.set(media.bytes, made);
+  return made;
+};
+
 /** A slide's own part and speaker notes as written, which any change of either moves: what an
- * Undo of a slide's deletion or duplication checks. Undefined for a slide the deck doesn't have. */
+ * Undo of a slide's deletion or duplication checks. A picture counts by its bytes, not by its
+ * relationship id: the window and the backend each number a new one. Undefined for a slide the
+ * deck doesn't have. */
 export const slideMark = (pkg: PptxPackage, slide: string): string | undefined => {
   const ref = presentationInfo(pkg).slides.find((each) => each.sldId === slide);
   const xml = ref ? pkg.parts.get(ref.partName) : undefined;
   if (xml?.kind !== "xml") return undefined;
-  const body = partMark(xml.xml);
+  const { bare, ids } = linksOf(xml.xml);
+  const body = [partMark(bare), ...ids.map((id) => linkMark(pkg, xml.partName, id))].join(" ");
   const notesName = ref?.notesPart ? equivalentPartName(pkg, ref.notesPart) : undefined;
   const notes = notesName ? pkg.parts.get(notesName) : undefined;
   if (!notes) return body;

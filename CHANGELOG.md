@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A phone held sideways, or any short window, gives the slide all the height: the slides are a narrow rail beside it, the deck's row is one line with the zoom and the speaker notes, and notes, comments and versions open beside the slide. The slide is always fitted whole, however little room it has, and so is a slide show's and the presenter view's.
+- A slide with a picture you just pasted or replaced can be deleted at once, and Undo of duplicating it works. Both could be refused as someone else's change.
 
 ## 0.1.0
 
