@@ -22,6 +22,8 @@
 - Deleting slides from a long deck, and undoing it, no longer makes everyone wait: ten slides of a 150-slide template deck go several times faster, and Undo keeps far less in memory.
 - Undo of a deleted slide brings it back as it was: it no longer gains empty boxes or loses its links to other slides, and Redo takes it away again, where it said someone else had changed it.
 - Moving, pasting or deleting up to 1,000 things at once is saved, and so is its Undo. More than 500 was refused, and Try saving again sent the same again.
+- Undo takes back a row or column you added to a table also once you typed in it. It was refused as someone else's change, and so were undoing anything before it and deleting the slide.
+- Redo puts a copied, pasted or new thing back where it was, in its group and behind what was in front of it, rather than in front of everything.
 
 ## 0.1.0
 

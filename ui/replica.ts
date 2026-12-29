@@ -65,8 +65,8 @@ interface Touched {
   readonly thing: string;
   readonly aspect: ThingEdit["aspect"];
   readonly before: NodeSpec | null;
-  /** Where a thing a gesture removed stood, to put it back there: among the slide's things
-   * or those of the group `in`. */
+  /** Where a thing a gesture removed stood, or one it made went, to put it there again: among
+   * the slide's things or those of the group `in`. */
   readonly at: number | undefined;
   readonly in: string | undefined;
   readonly beforeMedia: ThingEdit["media"];
@@ -253,8 +253,8 @@ export class DeckReplica implements EditorCollaborationSession {
         thing: edit.thing,
         aspect: edit.aspect,
         before,
-        at: stood?.index,
-        in: stood?.group,
+        at: stood ? stood.index : edit.at,
+        in: stood ? stood.group : edit.in,
         beforeMedia: before ? picturesOf(tx.before, edit.slide, before) : undefined,
         after: edit.to,
         afterMedia: edit.media,
@@ -304,10 +304,16 @@ export class DeckReplica implements EditorCollaborationSession {
         return this.#refuse();
       edits = [...(back ? gesture.back : gesture.forward)];
     }
+    // A step the deck can't take is refused before it moves: its slide or group is gone. While
+    // a slide is on its way back or being made, the backend tells.
+    const things = edits.filter((edit): edit is ThingEdit => edit.kind === "thing");
+    const coming = this.#outlet
+      .pending()
+      .some(({ kind }) => kind === "restore" || kind === "add" || kind === "duplicate");
+    if (!coming && "unkept" in thingOps(now, things)) return this.#refuse();
     from.pop();
     to.push(gesture);
     this.#said = undefined;
-    const things = edits.filter((edit): edit is ThingEdit => edit.kind === "thing");
     if (things.length) this.#write(things);
     this.#outlet.put(edits);
     this.#notify();
