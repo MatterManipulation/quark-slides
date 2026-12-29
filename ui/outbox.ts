@@ -51,7 +51,7 @@ export interface Lane {
 }
 
 const EMPTY: Lane = { out: undefined, waiting: [], failed: undefined, refused: undefined };
-/** The most edits one batch carries, as the backend takes them. */
+/** The most edits waiting batches merge into. One gesture's go whole, however many. */
 const BATCH_MOST = 500;
 
 interface Computer {

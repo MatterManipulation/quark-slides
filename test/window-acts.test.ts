@@ -9,10 +9,12 @@ import { expect, it } from "@effect/vitest";
 import { runQuark } from "@matter/testing";
 import * as Effect from "effect/Effect";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
+import { vi } from "vitest";
 import { openStore } from "../engine/core/src/automation/commands/open-store.ts";
 import { presentationInfo, readPptx } from "../engine/core/src/store/index.ts";
 import { partNow, thingsOf } from "../src/person-edits.js";
 import { Decks, Tools } from "../src/service.js";
+import { outbox, type Send } from "../ui/outbox.js";
 import { addSteps, duplicateSteps } from "../ui/slide-steps.js";
 import { edit, fill, layoutId, quarkFolder, scratch } from "./support.js";
 
@@ -87,6 +89,74 @@ it.effect(
       expect(again).toMatchObject({ code: "EDIT_UNKEPT", why: "changed" });
       const kept = yield* quark.agent.call(Tools.read, { deck, slide: first });
       expect(kept.things[0]?.text).toBe("The agent's title");
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "a gesture of more than 500 things goes out as one batch, set once though its answer is lost, and its Undo is kept or refused whole",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const { deck, slides } = yield* threeSlides(quark);
+      const slide = slides[0] ?? "";
+      const things = Effect.map(shown(quark, deck), (pkg) => thingsOf(pkg, partOf(pkg, slide)));
+      const id = (yield* things)[0]?.id ?? "";
+      const title = partNow(yield* shown(quark, deck), { slide, thing: id, aspect: "whole" });
+      const pasted = Array.from({ length: 600 }, (_, at) => ({
+        kind: "thing" as const,
+        slide,
+        thing: String(1000 + at),
+        aspect: "whole" as const,
+        at: 1 + at,
+        to: JSON.parse(JSON.stringify(title).replace(`"value":"${id}"`, `"value":"${1000 + at}"`)),
+      }));
+
+      // The first answer is lost on its way, after the deck took the batch.
+      const run = Effect.runPromiseWith(yield* Effect.context<never>());
+      const asked: Parameters<Send>[0][] = [];
+      const send: Send = async (input) => {
+        asked.push(input);
+        const ran = await run(
+          quark.call(Decks.edit, input).pipe(
+            Effect.match({
+              onSuccess: (value) => ({ outcome: "answered" as const, ok: true as const, value }),
+              onFailure: (problem) => ({
+                outcome: "answered" as const,
+                ok: false as const,
+                problem,
+              }),
+            }),
+          ),
+        );
+        return asked.length === 1
+          ? { outcome: "unknown", problem: { message: "The call was cut." } as never }
+          : ran;
+      };
+      outbox.reset();
+      outbox.put("here", deck, pasted, send);
+      yield* Effect.promise(() =>
+        vi.waitFor(() => {
+          const { out, waiting } = outbox.lane("here", deck);
+          expect([out, waiting]).toEqual([undefined, []]);
+        }, 60_000),
+      );
+      expect(outbox.lane("here", deck).refused).toBeUndefined();
+      expect(asked.map(({ edits }) => edits.length)).toEqual([600, 600]);
+      expect(asked[1]?.changeId).toBe(asked[0]?.changeId);
+      expect(yield* things).toHaveLength(601);
+
+      // Someone else changes the last thing: the Undo that takes them all away takes none.
+      const last = { kind: "thing" as const, slide, thing: "1599", aspect: "text" as const };
+      yield* quark.call(Decks.edit, { deck, changeId: "else", edits: [{ ...last, to: null }] });
+      const undo = pasted.map(({ at: _at, to, ...rest }) => ({ ...rest, to: null, expect: to }));
+      const refused = yield* quark
+        .call(Decks.edit, { deck, changeId: "undo-1", edits: undo })
+        .pipe(Effect.flip);
+      expect(refused).toMatchObject({ code: "EDIT_UNKEPT", why: "changed" });
+      expect(yield* things).toHaveLength(601);
+      yield* quark.call(Decks.edit, { deck, changeId: "undo-2", edits: undo.slice(0, -1) });
+      expect((yield* things).map((each) => each.id)).toEqual([id, "1599"]);
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );
