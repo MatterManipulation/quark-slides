@@ -45,6 +45,7 @@ import {
   type PptxPackage,
 } from '../../store/index.ts';
 import { toBase64 } from './base64.ts';
+import { listNotesMaster } from './notes-master.ts';
 import { CommandRefusal, type OpBatch } from './op-batch.ts';
 import { partNameKey } from '@eigenpal/ooxml-core';
 import { addRelationship, relativeTarget, xmlAttr, XML_DECL } from './package-edits.ts';
@@ -504,33 +505,11 @@ class Importer {
         spec: specFromXml(`<p:sldMasterId id="${masterId}" r:id="${xmlAttr(rId, 'rId')}"/>`),
       });
     }
-    if (this.#newNotesMaster && this.#notesMaster) this.#registerNotesMaster(presentation);
-  }
-
-  /** `p:notesMasterIdLst` comes right after `p:sldMasterIdLst` (19.2.1.26). */
-  #registerNotesMaster(presentation: string): void {
-    const rId = addRelationship(this.batch, presentation, REL.notesMaster, this.#notesMaster!);
-    const root = xmlPartOf(this.batch.pkg, presentation)!.root;
-    const entry = `<p:notesMasterId r:id="${xmlAttr(rId, 'rId')}"/>`;
-    const list = child(root, 'p:notesMasterIdLst');
-    if (list) {
-      this.batch.insert({
-        op: 'insertNode',
-        part: presentation,
-        parent: list.id,
-        index: 0,
-        spec: specFromXml(entry),
-      });
-      return;
-    }
-    const at = root.children.findIndex((c) => c.type === 'element' && c.local === 'sldMasterIdLst');
-    this.batch.insert({
-      op: 'insertNode',
-      part: presentation,
-      parent: root.id,
-      index: at + 1,
-      spec: specFromXml(`<p:notesMasterIdLst>${entry}</p:notesMasterIdLst>`),
-    });
+    if (this.#newNotesMaster && this.#notesMaster)
+      listNotesMaster(
+        this.batch,
+        addRelationship(this.batch, presentation, REL.notesMaster, this.#notesMaster)
+      );
   }
 }
 

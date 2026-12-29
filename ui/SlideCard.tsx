@@ -4,12 +4,17 @@
 
 import type { QuarkClient } from "@matter/sdk/window";
 import { type CardPropsOf, useCall, useComputer, useLive } from "@matter/sdk/window";
-import { useEffect, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import type { DeckRecord, SlidePreview } from "../src/model.js";
 import { Decks } from "../src/service.js";
 import { SlideSvg } from "./SlideSvg.js";
 import type { views } from "./views.js";
 import "./integration.css";
+
+/** What passes by itself: Matter refused the ask for too many at once, or it was cut off. A card
+ * in sight then asks again; any other failure waits for the deck to change. */
+const PASSES = new Set(["QUARK_BUSY", "ABORTED", "COMPUTER_AWAY", "COMPUTER_DIDNT_ANSWER"]);
+const ASK_AGAIN_MS = 2000;
 
 const countLabel = (slides: number | undefined) =>
   slides === undefined
@@ -27,6 +32,21 @@ const findDeck = (decks: readonly DeckRecord[], ref: string): DeckRecord | undef
   const named = decks.filter((deck) => deck.name.toLowerCase() === lower);
   return named.length === 1 ? named[0] : undefined;
 };
+
+/** Whether `at` is scrolled into view, in a window that isn't minimized or behind another tab. A
+ * conversation keeps every card it drew, and each one follows its deck. */
+function useInSight(at: RefObject<HTMLElement | null>) {
+  const [onScreen, setOnScreen] = useState(typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    if (!at.current || typeof IntersectionObserver === "undefined") return;
+    const watch = new IntersectionObserver((seen) =>
+      setOnScreen(seen.at(-1)?.isIntersecting === true),
+    );
+    watch.observe(at.current);
+    return () => watch.disconnect();
+  }, [at]);
+  return onScreen;
+}
 
 /** Live card body rendered inside Matter, following deck changes and drawing the target slide. */
 function LiveDeckCard({
@@ -76,30 +96,45 @@ function LiveDeckCardBody({
   openSlide: (deck: string, slide?: string) => void;
 }) {
   const load = useCall(Decks.preview, { latest: true });
-  const [preview, setPreview] = useState<SlidePreview | null>(null);
-  const stamp = `${deck.updatedAt ?? deck.at}:${deck.slideCount ?? ""}:${deck.versions.length}`;
+  const [drawn, setDrawn] = useState<{ stamp: string; preview?: SlidePreview | undefined }>();
+  const preview = drawn?.preview;
+  const card = useRef<HTMLDivElement>(null);
+  const stamp = `${deck.id}:${deck.updatedAt ?? deck.at}:${deck.slideCount ?? ""}:${deck.versions.length}`;
+  // Out of sight it keeps the picture it has, and asks for its slide as it is once seen again.
+  const stale = drawn ? drawn.stamp !== stamp : deck.slideCount !== 0;
+  const asks = useInSight(card) && stale;
 
   useEffect(() => {
+    if (!asks) return;
     let active = true;
-    void load
-      .run({ deck: deck.id, ...(slideId !== undefined ? { slide: slideId } : {}) })
-      .then((result) => {
-        if (!active) return;
-        if (result.ok) setPreview(result.value);
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const ask = async () => {
+      const ran = await load.run({
+        deck: deck.id,
+        ...(slideId !== undefined ? { slide: slideId } : {}),
       });
+      if (!active) return;
+      if (ran.ok) setDrawn({ stamp, preview: ran.value });
+      else if (ran.problem?.code === "SLIDE_NOT_FOUND")
+        setDrawn((last) => ({ stamp, preview: last?.preview }));
+      else if (ran.problem && PASSES.has(ran.problem.code)) again = setTimeout(ask, ASK_AGAIN_MS);
+    };
+    void ask();
     return () => {
       active = false;
+      clearTimeout(again);
     };
-  }, [deck.id, slideId, stamp, load.run]);
+  }, [asks, deck.id, slideId, stamp, load.run]);
 
   const count = preview?.slideCount ?? deck.slideCount;
   const meta =
     preview?.slideNumber !== undefined && count !== undefined
       ? `Slide ${preview.slideNumber} of ${count}`
       : countLabel(count);
+  const none = count === 0 ? "No slides yet." : drawn && "That slide isn't in the deck.";
 
   return (
-    <div className="slides-card">
+    <div className="slides-card" ref={card}>
       <div className="slides-card-head">
         <span className="slides-card-title" title={deck.name}>
           {deck.name}
@@ -120,7 +155,9 @@ function LiveDeckCardBody({
           />
         </button>
       ) : (
-        <p className="slides-card-empty">{count === 0 ? "No slides yet." : "Drawing slide…"}</p>
+        <p className="slides-card-empty" data-drawing={none ? undefined : ""}>
+          {none ?? "Drawing slide…"}
+        </p>
       )}
     </div>
   );
