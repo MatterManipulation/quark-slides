@@ -58,14 +58,18 @@ export function useChangedSince(
     Decks.versionMarks,
     latest === undefined ? undefined : { deck, version: latest },
   );
-  // A read lost with the connection is asked again once the deck's computer is back.
+  // A read lost with the connection is asked for once more: now, or when the deck's computer is
+  // back.
   const reached = useComputer()?.reached;
-  const again = useEffectEvent(() => {
-    if (read.kind === "failed") read.again();
-  });
+  const retried = useRef(false);
+  const again = useEffectEvent(() => read.again());
   useEffect(() => {
-    if (reached) again();
-  }, [reached]);
+    if (read.kind === "ready" || reached === false) retried.current = false;
+    else if (read.kind === "failed" && !retried.current) {
+      retried.current = true;
+      again();
+    }
+  }, [read.kind, reached]);
   const marks = read.kind === "ready" ? read.value : undefined;
   const before = useRef<ReadonlySet<string>>(new Set());
   const changed = useMemo(() => {

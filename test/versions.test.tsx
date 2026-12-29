@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Declined } from "@matter/sdk";
-import { testClient, testPeers, testWindowPort } from "@matter/testing";
+import { testClient, testFailure, testPeers, testWindowPort } from "@matter/testing";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
@@ -194,6 +194,28 @@ it("dots the slides changed since the last version, and fetches no version's fil
   await act(async () => back());
   await change(slideAt(0), { op: "setSlideHidden", slide: { result: 0 }, hidden: false });
   await dots([false, true, false]);
+
+  // The connection dropped and came back before the failure was told.
+  let asks = 0;
+  let lose = () => {};
+  const lost = new Promise<void>((resolve) => {
+    lose = resolve;
+  });
+  port.on(Decks.versionMarks, async ({ version }) => {
+    asks += 1;
+    if (asks === 1) {
+      await lost;
+      throw testFailure({ code: "UNREACHED", message: "Away." });
+    }
+    return slideMarks(pkgOf(versions[version - 1] ?? new Uint8Array()));
+  });
+  await keep();
+  const again = peers.away("This computer");
+  await act(async () => again());
+  await act(async () => lose());
+  await change(slideAt(1), { op: "setSlideNotes", slide: { result: 0 }, text: "And this" });
+  await dots([false, false, true]);
+  expect(asks).toBe(2);
   await act(async () => root.unmount());
   expect(fetched).toEqual(["local-file:///opened.pptx", "local-file:///photo"]);
 });
