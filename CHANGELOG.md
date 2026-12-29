@@ -11,6 +11,7 @@
 - Presenting a deck of photos, or comparing its versions, no longer takes more memory each time. A save that fails leaves no unfinished file beside the deck.
 - In a long session, a deck no longer goes back to “Opening…” now and then as you work: your place in the text, what you selected, the slide you're on and your Undo stay.
 - Moving through a long deck is quick: showing another slide no longer lays out every picture in the slide list again, which took about half a second a slide in a deck of 100.
+- A conversation with many slide cards stays quick while an agent edits: a card draws its slide again only while it is scrolled into view and only when its slide changed, and one that couldn't be drawn tries again instead of staying on "Drawing slide…".
 
 ## 0.1.0
 
