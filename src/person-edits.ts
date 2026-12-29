@@ -482,16 +482,22 @@ const linkMark = (pkg: PptxPackage, part: string, id: string): string => {
 const SAMPLES = 16;
 const SAMPLE_BYTES = 1024;
 /** A picture by its length and samples from its start to its end, so a deck of large photos opens
- * as fast. A picture of the very same length that differs only between the samples is missed,
- * which a PNG hardly ever does: it ends in checksums of its image. */
+ * as fast; a small one whole. A large one of the very same length that differs only between the
+ * samples is missed: a photo saved anew has another length. Kept while its bytes are. */
 const pictureMark = (bytes: Uint8Array): string => {
-  const step = Math.max(0, bytes.length - SAMPLE_BYTES) / (SAMPLES - 1);
-  const samples = new Uint8Array(SAMPLES * SAMPLE_BYTES);
-  for (let n = 0; n < SAMPLES; n++) {
-    const from = Math.floor(n * step);
-    samples.set(bytes.subarray(from, from + SAMPLE_BYTES), n * SAMPLE_BYTES);
+  const known = marks.get(bytes);
+  if (known) return known;
+  let read = bytes;
+  if (bytes.length > SAMPLES * SAMPLE_BYTES) {
+    read = new Uint8Array(SAMPLES * SAMPLE_BYTES);
+    for (let n = 0; n < SAMPLES; n++) {
+      const from = Math.floor((n * (bytes.length - SAMPLE_BYTES)) / (SAMPLES - 1));
+      read.set(bytes.subarray(from, from + SAMPLE_BYTES), n * SAMPLE_BYTES);
+    }
   }
-  return `${bytes.length} ${bytesFingerprint(samples)}`;
+  const made = `${bytes.length} ${bytesFingerprint(read)}`;
+  marks.set(bytes, made);
+  return made;
 };
 
 /** A slide's own part and speaker notes as written, which any change of either moves: what an
