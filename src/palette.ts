@@ -167,8 +167,8 @@ interface CachedSlides {
 const stampOf = (deck: Readonly<DeckRecord>) =>
   `${deck.updatedAt ?? deck.at}:${deck.slideCount ?? ""}:${deck.versions.length}`;
 
-/** Publishes Slides' palette index on start and after each library change, caching each deck's
- * extracted slide texts until that deck changes. */
+/** Publishes Slides' palette index in the background, after start and once library changes pause,
+ * caching each deck's extracted slide texts until that deck changes. */
 export const publishPalette = (open: Open) =>
   Effect.gen(function* () {
     const { store, folder } = yield* SlidesLibrary;
@@ -203,8 +203,13 @@ export const publishPalette = (open: Open) =>
         return next;
       });
       const slidesByDeck = new Map<string, readonly SlideText[]>();
-      for (const deck of library.decks) {
-        slidesByDeck.set(deck.id, yield* readDeckSlides(deck));
+      // Decks take their entries first, so only the newest ones' slides fit: the rest aren't read.
+      let room = PALETTE_LIMITS.entries - library.decks.length;
+      for (const deck of newestFirst(library.decks)) {
+        if (room <= 0) break;
+        const slides = yield* readDeckSlides(deck);
+        slidesByDeck.set(deck.id, slides);
+        room -= slides.length;
       }
       yield* Palette.publish(paletteOf(library, slidesByDeck)).pipe(
         Effect.catch((refused) =>
@@ -215,6 +220,9 @@ export const publishPalette = (open: Open) =>
       );
     });
 
-    yield* publish(yield* store.get);
-    yield* store.changes.pipe(Stream.runForEach(publish), Effect.forkScoped);
+    yield* store.changes.pipe(
+      Stream.debounce("1 second"),
+      Stream.runForEach(publish),
+      Effect.forkScoped,
+    );
   });

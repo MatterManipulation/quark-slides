@@ -6,7 +6,7 @@ import { runQuark } from "@matter/testing";
 import * as Effect from "effect/Effect";
 import { caller } from "../src/callers.js";
 import { Decks, Tools } from "../src/service.js";
-import { edit, fill, layoutId, quarkFolder } from "./support.js";
+import { edit, fill, fixture, layoutId, quarkFolder } from "./support.js";
 
 const withAnswer = (answer: "confirmed" | "cancelled") =>
   runQuark({ folder: quarkFolder, answer: () => answer });
@@ -146,6 +146,41 @@ it.effect(
       expect(removed).toMatchObject({ deck: copy.deck, name: "Backup" });
       expect(quark.asked.at(-1)?.input.title).toBe("Delete Backup?");
       expect((yield* quark.agent.call(Tools.decks)).decks.map((d) => d.id)).toEqual([made.deck]);
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "the deck list counts a deck's slides right after every way they change",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* withAnswer("confirmed");
+      const count = (id: string) =>
+        Effect.map(
+          quark.agent.call(Tools.decks),
+          ({ decks }) => decks.find((deck) => deck.id === id)?.slides,
+        );
+      const made = yield* quark.agent.call(Tools.create, { name: "Counted" });
+      expect(yield* count(made.deck)).toBe(0);
+      const add = { op: "addSlide", layoutId: layoutId(made.layouts, "Title Only") };
+      yield* edit(quark, made.deck, [add, add]);
+      expect(yield* count(made.deck)).toBe(2);
+      const two = yield* quark.agent.call(Tools.saveVersion, { deck: made.deck, note: "Two" });
+      yield* edit(quark, made.deck, [add]);
+      expect(yield* count(made.deck)).toBe(3);
+      yield* quark.agent.call(Tools.restore, { deck: made.deck, version: two.version });
+      expect(yield* count(made.deck)).toBe(2);
+      const copy = yield* quark.agent.call(Tools.duplicate, { deck: made.deck });
+      expect(yield* count(copy.deck)).toBe(2);
+
+      const path = fixture("sample.pptx");
+      const imported = yield* quark.agent.call(Tools.import, { path });
+      const outline = yield* quark.agent.call(Tools.outline, { deck: imported.deck });
+      expect(outline.slides.length).toBeGreaterThan(0);
+      expect(yield* count(imported.deck)).toBe(outline.slides.length);
+      const branded = yield* quark.agent.call(Tools.create, { name: "Branded", template: path });
+      expect(yield* count(branded.deck)).toBe(0);
+      expect(yield* count((yield* quark.call(Decks.newDeck)).id)).toBe(1);
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );

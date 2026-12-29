@@ -1,8 +1,8 @@
-import { type QuarkClient, useRead } from "@matter/sdk/window";
+import { type QuarkClient, useComputer, useRead } from "@matter/sdk/window";
 import { ListState } from "@matter/ui";
 import { type CSSProperties, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { type PptxPackage, presentationInfo, readPptx } from "../engine/core/src/store/index.ts";
-import { slideMark } from "../src/person-edits.js";
+import { slideMarks } from "../src/person-edits.js";
 import { Decks } from "../src/service.js";
 import { DeckFileFailed, deckBytes } from "./deck-files.js";
 import { paintedSlide } from "./painter.js";
@@ -11,8 +11,8 @@ type Client = Pick<QuarkClient, "fileUrl">;
 type VersionRead = { pkg: PptxPackage } | { problem: { message: string } } | undefined;
 
 /** A kept version of the deck, read from its file: its package, or why not. */
-function useVersion(client: Client, deck: string, version: number | undefined): VersionRead {
-  const read = useRead(Decks.version, version === undefined ? undefined : { deck, version });
+function useVersion(client: Client, deck: string, version: number): VersionRead {
+  const read = useRead(Decks.version, { deck, version });
   const path = read.kind === "ready" ? read.value.path : undefined;
   const [got, setGot] = useState<{ path: string; read: VersionRead }>();
   const fileUrl = useEffectEvent((at: string) => client.fileUrl(at));
@@ -46,28 +46,44 @@ function useVersion(client: Client, deck: string, version: number | undefined): 
 }
 
 /** The slides changed since the deck's latest kept version: those whose part differs, and
- * those it lacked. */
+ * those it lacked. While `behind`, the deck lacks changes that version may have: what was said
+ * before stands. */
 export function useChangedSince(
-  client: Client,
   deck: string,
   latest: number | undefined,
   now: PptxPackage,
+  behind: boolean,
 ) {
-  const version = useVersion(client, deck, latest);
-  const kept = version && "pkg" in version ? version.pkg : undefined;
-  const marks = useMemo(() => {
-    if (!kept) return undefined;
-    return new Map(
-      presentationInfo(kept).slides.map((slide) => [slide.sldId, slideMark(kept, slide.sldId)]),
+  const read = useRead(
+    Decks.versionMarks,
+    latest === undefined ? undefined : { deck, version: latest },
+  );
+  // A read lost with the connection is asked for once more: now, or when the deck's computer is
+  // back.
+  const reached = useComputer()?.reached;
+  const retried = useRef(false);
+  const again = useEffectEvent(() => read.again());
+  useEffect(() => {
+    if (read.kind === "ready" || reached === false) retried.current = false;
+    else if (read.kind === "failed" && !retried.current) {
+      retried.current = true;
+      again();
+    }
+  }, [read.kind, reached]);
+  const marks = read.kind === "ready" ? read.value : undefined;
+  const before = useRef<ReadonlySet<string>>(new Set());
+  const changed = useMemo(() => {
+    if (behind) return before.current;
+    if (!marks) return new Set<string>();
+    const changed = Object.entries(slideMarks(now)).filter(
+      ([slide, mark]) => marks[slide] !== mark,
     );
-  }, [kept]);
-  return useMemo(() => {
-    const changed = new Set<string>();
-    if (!marks) return changed;
-    for (const slide of presentationInfo(now).slides)
-      if (marks.get(slide.sldId) !== slideMark(now, slide.sldId)) changed.add(slide.sldId);
-    return changed;
-  }, [marks, now]);
+    return new Set(changed.map(([slide]) => slide));
+  }, [marks, now, behind]);
+  useEffect(() => {
+    before.current = changed;
+  }, [changed]);
+  return changed;
 }
 
 /** Slide `slide` as version `version` kept it, painted to look at beside the slide shown. */
