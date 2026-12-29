@@ -3,7 +3,7 @@
 ## Unreleased
 
 - A phone held sideways, or any short window, gives the slide all the height: the slides are a narrow rail beside it, the deck's row is one line with the zoom and the speaker notes, and notes, comments and versions open beside the slide. The slide is always fitted whole, however little room it has, and so is a slide show's and the presenter view's.
-- After Slides starts, the page of decks shows its covers at once, and a deck you press opens without waiting behind them: each cover is kept beside its deck and drawn again only when the deck or Slides changes.
+- Slides takes much less memory with many decks: the page of decks no longer opens each one for its cover, which is kept beside the deck and drawn again only when the deck or Slides changes.
 
 ## 0.1.0
 
