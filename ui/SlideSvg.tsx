@@ -40,7 +40,14 @@ export function SlideSvg({
   alt: string;
 }) {
   const [src, setSrc] = useState<string | null>(null);
-  const inline = useEffectEvent((svg: string) => inlinePictures(client, svg, preview.pictures));
+  // The SVG names its faces by id and its pictures by their bytes' hash (`src/look.ts`): the same
+  // SVG is the same picture, though every answer lists both anew.
+  const parts = useEffectEvent((svg: string) =>
+    Promise.all([
+      inlinePictures(client, svg, preview.pictures),
+      Promise.all(preview.fonts.map(({ family, file }) => loadFontRule(family, file))),
+    ]),
+  );
 
   useEffect(() => {
     if (!preview.svg) {
@@ -49,10 +56,7 @@ export function SlideSvg({
     }
     let cancelled = false;
     let url: string | null = null;
-    void Promise.all([
-      inline(preview.svg),
-      Promise.all(preview.fonts.map(({ family, file }) => loadFontRule(family, file))),
-    ]).then(([rawSvg, rules]) => {
+    void parts(preview.svg).then(([rawSvg, rules]) => {
       if (cancelled) return;
       const style = rules.some(Boolean) ? `<style>${rules.join("")}</style>` : "";
       const full = style ? rawSvg.replace(/^(<svg[^>]*>)/, `$1${style}`) : rawSvg;
@@ -63,7 +67,7 @@ export function SlideSvg({
       cancelled = true;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [preview.svg, preview.fonts]);
+  }, [preview.svg]);
 
   if (!src) return null;
   return (

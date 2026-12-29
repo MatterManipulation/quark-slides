@@ -108,3 +108,10 @@
   font-size: 12px;
   color: var(--matter-text-secondary);
 }
+
+/* As tall as the slide it becomes, so a card drawn as it is scrolled to moves nothing. */
+.slides-card-empty[data-drawing],
+.slides-card-stage:empty {
+  aspect-ratio: 16 / 9;
+  max-height: 260px;
+}
