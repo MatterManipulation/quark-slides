@@ -10,9 +10,20 @@ import { runQuark } from "@matter/testing";
 import * as Effect from "effect/Effect";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { openStore } from "../engine/core/src/automation/commands/open-store.ts";
-import { presentationInfo, readPptx } from "../engine/core/src/store/index.ts";
+import { copyShapes } from "../engine/core/src/editor/clipboard.ts";
+import { createPptxEditor } from "../engine/core/src/editor/pptx-editor.ts";
+import {
+  type PptxPackage,
+  presentationInfo,
+  readPptx,
+  relationshipsOf,
+  relTarget,
+} from "../engine/core/src/store/index.ts";
+import { packageIntegrity } from "../engine/fixtures/package-integrity.ts";
+import type { PersonEdit } from "../src/model.js";
 import { partNow, thingsOf } from "../src/person-edits.js";
 import { Decks, Tools } from "../src/service.js";
+import { DeckReplica } from "../ui/replica.js";
 import { addSteps, duplicateSteps } from "../ui/slide-steps.js";
 import { edit, fill, layoutId, quarkFolder, scratch } from "./support.js";
 
@@ -411,6 +422,163 @@ it.effect(
         })
         .pipe(Effect.flip);
       expect(refused).toMatchObject({ code: "EDIT_UNKEPT", why: "taken" });
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+const engineDeck = (name: string) => join(import.meta.dirname, `../engine/fixtures/${name}.pptx`);
+
+/** Every part `id` of `part` leads to, whole: its kind and bytes, then what those lead to. */
+const hangingOn = (pkg: PptxPackage, part: string, id: string): string[] => {
+  const rel = relationshipsOf(pkg, part).find((each) => each.id === id);
+  const target = rel?.target ?? "";
+  const there = pkg.parts.get(target);
+  if (!rel || !there) return [rel?.externalTarget ?? "nothing"];
+  const bytes = there.kind === "binary" ? Buffer.from(there.bytes).toString("base64") : "xml";
+  return [
+    `${rel.type} ${bytes}`,
+    ...relationshipsOf(pkg, target).flatMap((each) => hangingOn(pkg, target, each.id)),
+  ];
+};
+const idIn = (el: unknown) =>
+  /"local":"id","prefix":"r","value":"([^"]+)"/.exec(JSON.stringify(el))?.[1] ?? "";
+
+/** A window's editor on `deck`, whose edits go to the backend and come back as its commits. */
+const windowOn = Effect.fn(function* (quark: Effect.Success<ReturnType<typeof yes>>, deck: string) {
+  const live = yield* quark.follow(Decks.deck, { deck });
+  const { epoch, path } = yield* quark.call(Decks.source, { deck });
+  const bytes = new Uint8Array(readFileSync(path));
+  const read = readPptx(bytes);
+  if (!read.ok) throw new Error("reads");
+  let pending: PersonEdit[] = [];
+  let sent = 0;
+  const replica = new DeckReplica({
+    deck,
+    epoch,
+    revision: 0,
+    base: read.pkg,
+    outlet: { pending: () => pending, put: (edits) => pending.push(...edits) },
+    sessionId: "window-1",
+  });
+  const editor = createPptxEditor({
+    modules: [{ id: "collaboration", collaboration: { session: replica } }],
+    substitutes: false,
+  });
+  yield* Effect.promise(() => editor.load(bytes.slice()));
+  /** The saved deck once what waits is answered: whole, by every rule of the format. */
+  const saved = Effect.gen(function* () {
+    const edits = pending;
+    pending = [];
+    sent += 1;
+    const { revision } = yield* quark.call(Decks.edit, { deck, changeId: `w${sent}`, edits });
+    const { changes } = yield* live.until((value) => value.revision === revision);
+    // The parts a commit adds come as files, which the window fetches.
+    const fetched = changes.map((change) => ({
+      ...change,
+      ops: change.ops.map((op) =>
+        "file" in op
+          ? { op: op.op, part: op.part, base64: readFileSync(op.file).toString("base64") }
+          : op,
+      ),
+    }));
+    expect(replica.follow(epoch, revision, fetched)).toBe(true);
+    const bytes = readFileSync(join(quark.dataDir, "decks", deck, "deck.pptx"));
+    // A jump to the next slide names no relationship: its id is empty.
+    const { issues } = packageIntegrity(new Uint8Array(bytes));
+    expect(issues.filter((each) => !each.endsWith("missing relationship "))).toEqual([]);
+    return yield* shown(quark, deck);
+  });
+  return { editor, replica, saved };
+});
+
+it.effect(
+  "a chart cut and pasted, or duplicated, is saved with its workbook as a chart of its own, and Undo and Redo keep it",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const { id: deck } = yield* quark.call(Decks.importFile, { path: engineDeck("chart-data") });
+      const { editor, replica, saved } = yield* windowOn(quark, deck);
+      const part = presentationInfo(replica.shown).slides[0]?.partName ?? "";
+      const charts = (pkg: PptxPackage) =>
+        thingsOf(pkg, part)
+          .filter((each) => each.el.local === "graphicFrame")
+          .map(({ el }) => ({
+            part: relTarget(pkg, part, idIn(el)),
+            holds: hangingOn(pkg, part, idIn(el)),
+          }));
+      const start = charts(replica.shown);
+      const chart = thingsOf(replica.shown, part).find((each) => each.el.local === "graphicFrame");
+      if (!chart || !editor.session) throw new Error("a chart");
+      expect(start[0]?.holds.length).toBeGreaterThan(1);
+      const payload = copyShapes(replica.shown, part, [chart.el], editor.session.id);
+      if (!payload) throw new Error("a copy");
+
+      editor.setSelection({ kind: "shapes", nodeIds: [chart.el.id] });
+      expect(editor.exec({ type: "delete" }).ok).toBe(true);
+      expect(charts(yield* saved)).toHaveLength(start.length - 1);
+      expect(editor.exec({ type: "paste", payload }).ok).toBe(true);
+      const pasted = charts(yield* saved);
+      expect(pasted.at(-1)?.holds).toEqual(start[0]?.holds);
+
+      const copy = thingsOf(replica.shown, part).at(-1);
+      editor.setSelection({ kind: "shapes", nodeIds: [copy?.el.id ?? ""] });
+      expect(editor.exec({ type: "duplicate" }).ok).toBe(true);
+      const twice = charts(yield* saved);
+      expect(twice.map(({ holds }) => holds)).toEqual([
+        ...pasted.map(({ holds }) => holds),
+        start[0]?.holds,
+      ]);
+      expect(new Set(twice.map((each) => each.part)).size).toBe(twice.length);
+
+      for (const _ of [1, 2, 3]) {
+        expect(replica.undo()).toBe(true);
+        yield* saved;
+      }
+      expect(charts(yield* shown(quark, deck)).map(({ holds }) => holds)).toEqual(
+        start.map(({ holds }) => holds),
+      );
+      for (const _ of [1, 2, 3]) {
+        expect(replica.redo()).toBe(true);
+        yield* saved;
+      }
+      expect(charts(yield* shown(quark, deck)).map(({ holds }) => holds)).toEqual(
+        twice.map(({ holds }) => holds),
+      );
+      editor.destroy();
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "links go along with a pasted text, and what can't go along is refused, said",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const { id: deck } = yield* quark.call(Decks.importFile, { path: engineDeck("hyperlinks") });
+      const { editor, replica, saved } = yield* windowOn(quark, deck);
+      const part = presentationInfo(replica.shown).slides[0]?.partName ?? "";
+      const linked = thingsOf(replica.shown, part).find((each) => idIn(each.el));
+      if (!linked || !editor.session) throw new Error("a link");
+      const payload = copyShapes(replica.shown, part, [linked.el], editor.session.id);
+      if (!payload) throw new Error("a copy");
+      expect(editor.exec({ type: "paste", payload }).ok).toBe(true);
+      const pkg = yield* saved;
+      const copy = thingsOf(pkg, part).at(-1);
+      expect(hangingOn(pkg, part, idIn(copy?.el))).toEqual(
+        hangingOn(replica.confirmed.package, part, idIn(linked.el)),
+      );
+
+      const slide = presentationInfo(pkg).slides[0]?.sldId ?? "";
+      const to = partNow(pkg, { slide, thing: linked.id, aspect: "whole" }) ?? null;
+      const bare = { type: "urn:unknown", part: "/ppt/x.bin", contentType: "", base64: "" };
+      const media = { rId900: { id: "rId900", ...bare } };
+      const add = { kind: "thing" as const, slide, thing: "900", aspect: "whole" as const, at: 0 };
+      const refused = yield* quark
+        .call(Decks.edit, { deck, changeId: "bare", edits: [{ ...add, to, media }] })
+        .pipe(Effect.flip);
+      expect(refused).toMatchObject({ code: "EDIT_UNKEPT", why: "uncarried" });
+      expect(thingsOf(yield* shown(quark, deck), part)).toHaveLength(thingsOf(pkg, part).length);
+      editor.destroy();
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );

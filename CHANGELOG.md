@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A phone held sideways, or any short window, gives the slide all the height: the slides are a narrow rail beside it, the deck's row is one line with the zoom and the speaker notes, and notes, comments and versions open beside the slide. The slide is always fitted whole, however little room it has, and so is a slide show's and the presenter view's.
+- A chart, SmartArt, an embedded file or a link you paste is saved whole, with a chart's workbook, and a duplicated chart is one of its own. Pasted ones were lost from the saved deck, though the window still showed them.
 
 ## 0.1.0
 

@@ -8,16 +8,16 @@
 // Every edit sets a thing's part to a value, so applying it twice is applying it once. An Undo
 // or Redo carries `expect`, what the person's gesture left: refused when the thing is no
 // longer that, done when it already is the value.
+
+import { fromBase64 } from "../engine/core/src/automation/commands/base64.ts";
 import { OpBatch } from "../engine/core/src/automation/commands/op-batch.ts";
-import {
-  addRelationship,
-  ensureContentType,
-  freePartName,
-} from "../engine/core/src/automation/commands/package-edits.ts";
 import { cNvPrOf, isShape, shapesIn } from "../engine/core/src/automation/targets.ts";
+import type { ClipboardRelationship } from "../engine/core/src/contracts/index.ts";
+import { carriedRelationships, placeCarried } from "../engine/core/src/editor/clipboard.ts";
 import {
   attr,
   canonicalFingerprint,
+  canonicalForm,
   type Element,
   elements,
   equivalentPartName,
@@ -26,22 +26,18 @@ import {
   type PptxOp,
   type PptxPackage,
   presentationInfo,
-  REL,
-  relTarget,
   shapeTreeOf,
   specOf,
   type XmlPart,
 } from "../engine/core/src/store/index.ts";
+import { parseXmlPart } from "../engine/core/src/store/package/tree.ts";
 
 /** Which part of a thing an edit sets: its text body, its place and size, or all of it. */
 export type Aspect = "text" | "box" | "whole";
 
-/** A picture a thing names by relationship id, carried with an edit that names it, so the
- * backend can give it the picture when its slide lacks it. */
-export interface Media {
-  readonly base64: string;
-  readonly contentType: string;
-}
+/** What a thing names by relationship id (a picture, a chart with its workbook, a link),
+ * carried with an edit that names it, so the backend can give it to a slide that lacks it. */
+export type Media = ClipboardRelationship;
 
 /** One thing's part set to `to` (`null`: none, so a whole thing is removed). `at` places a
  * thing that is new among the things beside it: the slide's, or those of the group `in`. */
@@ -68,18 +64,20 @@ export type Unkept =
   /** An Undo or Redo of a thing someone else changed since. */
   | "changed"
   /** A new thing's id is another thing's now. */
-  | "taken";
+  | "taken"
+  /** Something it names, as a chart's workbook, can't go with it. */
+  | "uncarried";
 
 /** Compares parts as written: attribute order, text and all. */
 export const specKey = (spec: NodeSpec | null | undefined): string =>
   spec ? JSON.stringify(spec) : "";
 
-/** Serializes `spec` with each `r:*` relationship attribute that resolves to binary media
- * replaced by its bytes, so pictures compare equal across relationship-id rewrites while any
- * change to the picture's bytes, crop, box or attributes still differs. */
+/** Serializes `spec` with each `r:*` relationship attribute replaced by what it leads to, so
+ * things compare equal across relationship-id rewrites while any change to a picture's bytes,
+ * crop, box or attributes still differs. */
 const specKeyWithMedia = (
   spec: NodeSpec | null | undefined,
-  mediaOfId: (rId: string) => string | undefined,
+  leadsTo: (rId: string) => string | undefined,
 ): string => {
   if (!spec) return "";
   const normalize = (node: NodeSpec): NodeSpec => ({
@@ -87,7 +85,7 @@ const specKeyWithMedia = (
     local: node.local,
     ...(node.prefix !== undefined ? { prefix: node.prefix } : {}),
     attrs: (node.attrs ?? []).map((a) => {
-      const bytes = a.ns === NS.r ? mediaOfId(a.value) : undefined;
+      const bytes = a.ns === NS.r ? leadsTo(a.value) : undefined;
       return {
         ns: a.ns,
         local: a.local,
@@ -101,14 +99,19 @@ const specKeyWithMedia = (
   return specKey(normalize(spec));
 };
 
-const packageMedia = (pkg: PptxPackage, part: string) => (rId: string) => {
-  const target = relTarget(pkg, part, rId);
-  const entry = target ? pkg.parts.get(target) : undefined;
-  return entry?.kind === "binary" ? toBase64(entry.bytes) : undefined;
+/** What a carried relationship leads to, to compare by: its bytes, else its address or part. A
+ * diagram's data is compared as XML, but for the id of its saved drawing: placing it on a slide
+ * numbers that anew. */
+const leadOf = (media: Media | undefined): string | undefined => {
+  if (!media?.type.endsWith("/diagramData"))
+    return media?.base64 || media?.target || media?.part || undefined;
+  const text = new TextDecoder().decode(fromBase64(media.base64) ?? undefined);
+  const read = parseXmlPart(media.part, text);
+  return read.ok ? canonicalForm(read.part.root).replace(/relId="[^"]*"/, "") : media.base64;
 };
 
-/** Whether `now` (on `part` of `pkg`) matches `expected` (whose binary relationships are carried
- * in `expectedMedia`, falling back to `pkg`). */
+/** Whether `now` (on `part` of `pkg`) matches `expected` (whose relationships are carried in
+ * `expectedMedia`, falling back to `pkg`). */
 export const sameSpec = (
   pkg: PptxPackage,
   part: string,
@@ -116,10 +119,13 @@ export const sameSpec = (
   expected: NodeSpec | null | undefined,
   expectedMedia?: Readonly<Record<string, Media>>,
 ): boolean => {
-  const live = packageMedia(pkg, part);
+  const live = {
+    ...(expected ? mediaOf(pkg, part, expected) : {}),
+    ...(now ? mediaOf(pkg, part, now) : {}),
+  };
   return (
-    specKeyWithMedia(now, live) ===
-    specKeyWithMedia(expected, (rId) => expectedMedia?.[rId]?.base64 ?? live(rId))
+    specKeyWithMedia(now, (rId) => leadOf(live[rId])) ===
+    specKeyWithMedia(expected, (rId) => leadOf(expectedMedia?.[rId] ?? live[rId]))
   );
 };
 
@@ -202,7 +208,7 @@ const restOf = (shape: Element): string => {
 
 /** The relationship ids a part names. */
 const rIdsOf = (spec: NodeSpec, into = new Set<string>()): Set<string> => {
-  for (const a of spec.attrs ?? []) if (a.ns === NS.r) into.add(a.value);
+  for (const a of spec.attrs ?? []) if (a.ns === NS.r && a.value) into.add(a.value);
   for (const child of spec.children ?? []) if (!("text" in child)) rIdsOf(child, into);
   return into;
 };
@@ -213,37 +219,12 @@ const toBase64 = (bytes: Uint8Array) => {
     binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
   return btoa(binary);
 };
-const fromBase64 = (text: string) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
 
-const MEDIA_TYPES: Readonly<Record<string, string>> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  svg: "image/svg+xml",
-  bmp: "image/bmp",
-  tif: "image/tiff",
-  tiff: "image/tiff",
-  emf: "image/x-emf",
-  wmf: "image/x-wmf",
-};
-const extensionOf = (contentType: string) =>
-  Object.entries(MEDIA_TYPES).find(([, type]) => type === contentType)?.[0] ?? "bin";
-
-/** The pictures `spec` names on `part`, as bytes, for a window's edit to carry. */
+/** What `spec` names on `part`, for a window's edit to carry, by relationship id. */
 const mediaOf = (pkg: PptxPackage, part: string, spec: NodeSpec): Record<string, Media> => {
-  const out: Record<string, Media> = {};
-  for (const rId of rIdsOf(spec)) {
-    const target = relTarget(pkg, part, rId);
-    const media = target ? pkg.parts.get(target) : undefined;
-    if (media?.kind !== "binary") continue;
-    const ext = target?.split(".").at(-1)?.toLowerCase() ?? "";
-    out[rId] = {
-      base64: toBase64(media.bytes),
-      contentType: MEDIA_TYPES[ext] ?? "application/octet-stream",
-    };
-  }
-  return out;
+  const ids = rIdsOf(spec);
+  if (ids.size === 0) return {};
+  return Object.fromEntries(carriedRelationships(pkg, part, ids).map((each) => [each.id, each]));
 };
 
 /** The edits that take `before`'s things on `parts` to `after`'s: one per changed thing, its
@@ -307,7 +288,7 @@ export function editsOf(
   return out;
 }
 
-/** The pictures `spec` names on slide `slide` of `pkg`, for an edit to carry. */
+/** What `spec` names on slide `slide` of `pkg`, for an edit to carry. */
 export const picturesOf = (pkg: PptxPackage, slide: string, spec: NodeSpec) => {
   const part = slidePartOf(pkg, slide);
   const media = part ? mediaOf(pkg, part, spec) : {};
@@ -329,21 +310,35 @@ export function partNow(pkg: PptxPackage, edit: Pick<ThingEdit, "slide" | "thing
   return el ? specOf(el) : null;
 }
 
-/** Gives the slide each picture `edit` names that it lacks, and the edit's part with the
- * ids those pictures have there. */
-const placeMedia = (batch: OpBatch, part: string, edit: ThingEdit, spec: NodeSpec): NodeSpec => {
-  const renamed = new Map<string, string>();
-  for (const [rId, media] of Object.entries(edit.media ?? {})) {
-    const target = relTarget(batch.pkg, part, rId);
-    const there = target ? batch.pkg.parts.get(target) : undefined;
-    const bytes = fromBase64(media.base64);
-    if (there?.kind === "binary" && toBase64(there.bytes) === media.base64) continue;
-    const ext = extensionOf(media.contentType);
-    const name = freePartName(batch, "/ppt/media/image", `.${ext}`);
-    batch.push({ op: "addPart", part: name, base64: toBase64(bytes) });
-    ensureContentType(batch, ext, media.contentType, name);
-    renamed.set(rId, addRelationship(batch, part, REL.image, name));
-  }
+/** Gives the slide what `edit` carries that it lacks, and the edit's part with the ids those have
+ * there: undefined when something can't be placed. A new thing never shares another's chart,
+ * diagram or embedded file: it gets its own. */
+const placeMedia = (
+  batch: OpBatch,
+  part: string,
+  edit: ThingEdit,
+  spec: NodeSpec,
+): NodeSpec | undefined => {
+  const carried = Object.values(edit.media ?? {});
+  if (carried.length === 0) return spec;
+  const own = edit.at !== undefined && carried.some(({ relationships }) => relationships);
+  const tree = own ? shapeTreeOf(batch.pkg, part) : undefined;
+  const named = tree ? rIdsOf(specOf(tree)) : new Set<string>();
+  const there = new Map(
+    carriedRelationships(batch.pkg, part, new Set(carried.map(({ id }) => id))).map((each) => [
+      each.id,
+      each,
+    ]),
+  );
+  const lacks = (each: Media) => leadOf(there.get(each.id)) !== leadOf(each);
+  // The parts of a diagram name each other, so what has parts of its own is placed together.
+  const anew = carried.some((each) => each.relationships && (lacks(each) || named.has(each.id)));
+  const renamed = placeCarried(
+    batch,
+    part,
+    carried.filter((each) => lacks(each) || (anew && each.relationships)),
+  );
+  if (!renamed) return undefined;
   if (renamed.size === 0) return spec;
   const rewrite = (node: NodeSpec): NodeSpec => ({
     ...node,
@@ -380,6 +375,7 @@ function pushEdit(batch: OpBatch, edit: ThingEdit): Unkept | undefined {
   const shape = found?.el;
   if (edit.at !== undefined && shape && edit.expect === undefined) return "taken";
   const to = edit.to ? placeMedia(batch, part, edit, edit.to) : null;
+  if (to === undefined) return "uncarried";
   if (edit.aspect === "whole") {
     if (found) {
       const index = found.parent.children.indexOf(found.el);
