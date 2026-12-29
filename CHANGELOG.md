@@ -16,6 +16,7 @@
 - Typing on a slide with a picture as its background, and changing to one, no longer waits for the background, which the slide list also draws smoother.
 - A long deck saves as quickly after you or your agents have changed all of its slides as after one.
 - Dragging and typing in a long deck are smoother on screens of ordinary density.
+- Speaker notes can be written in any deck: one that never had notes, as many made by other programs, took none, and words typed on a slide just before them weren't saved either. Notes a damaged slide can't hold say so, and the rest is saved.
 
 ## 0.1.0
 

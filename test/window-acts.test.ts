@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { openStore } from "../engine/core/src/automation/commands/open-store.ts";
 import { presentationInfo, readPptx } from "../engine/core/src/store/index.ts";
+import { withoutNotesMaster } from "../engine/fixtures/builder.ts";
 import { nextEpoch } from "../src/decks.js";
 import { partNow, slideMarks, thingsOf } from "../src/person-edits.js";
 import { Decks, Tools } from "../src/service.js";
@@ -215,6 +216,91 @@ it.effect(
         })
         .pipe(Effect.flip);
       expect(stale).toMatchObject({ code: "EDIT_UNKEPT", why: "changed" });
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "the first note in a deck with no notes master is kept with the words typed beside it, and undone",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const made = yield* threeSlides(quark);
+      const file = join(yield* scratch, "bare.pptx");
+      const bytes = readFileSync(join(quark.dataDir, "decks", made.deck, "deck.pptx"));
+      yield* Effect.promise(() => writeFile(file, withoutNotesMaster(new Uint8Array(bytes))));
+      const { deck } = yield* quark.agent.call(Tools.import, { path: file });
+      const pkg = yield* shown(quark, deck);
+      expect(presentationInfo(pkg).notesMasterPart).toBeUndefined();
+      const [slide = ""] = made.slides;
+      const [title] = thingsOf(pkg, partOf(pkg, slide));
+      const text = { slide, thing: title?.id ?? "", aspect: "text" as const };
+      const to = JSON.parse(JSON.stringify(partNow(pkg, text)).replace("Slide 1", "Board review"));
+      const note = { kind: "notes" as const, slide };
+      yield* quark.call(Decks.edit, {
+        deck,
+        changeId: "first-note",
+        edits: [
+          { kind: "thing", ...text, to },
+          { ...note, text: "Say hello", expect: "" },
+        ],
+      });
+      const kept = yield* quark.agent.call(Tools.read, { deck, slide });
+      expect(kept.things[0]?.text).toBe("Board review");
+      expect(kept.notes).toBe("Say hello");
+      expect(presentationInfo(yield* shown(quark, deck)).notesMasterPart).toBeDefined();
+      yield* quark.call(Decks.edit, {
+        deck,
+        changeId: "undo-note",
+        edits: [{ ...note, text: "", expect: "Say hello" }],
+      });
+      const undone = yield* quark.agent.call(Tools.read, { deck, slide });
+      expect(undone.notes ?? "").toBe("");
+      expect(undone.things[0]?.text).toBe("Board review");
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "notes on a notes slide that doesn't read are refused alone, and the words around them are kept",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const made = yield* threeSlides(quark);
+      const [slide = "", second = ""] = made.slides;
+      const note = { kind: "notes" as const, slide };
+      yield* quark.call(Decks.edit, {
+        deck: made.deck,
+        changeId: "note",
+        edits: [{ ...note, text: "Old" }],
+      });
+      const bytes = readFileSync(join(quark.dataDir, "decks", made.deck, "deck.pptx"));
+      const files = unzipSync(new Uint8Array(bytes));
+      const broken = Object.keys(files).filter((name) => /notesSlide\d+\.xml$/.test(name));
+      expect(broken).toHaveLength(1);
+      for (const name of broken) files[name] = strToU8("<p:notes><broken");
+      const file = join(yield* scratch, "broken.pptx");
+      yield* Effect.promise(() => writeFile(file, zipSync(files)));
+      const { deck } = yield* quark.agent.call(Tools.import, { path: file });
+      const pkg = yield* shown(quark, deck);
+      const typed = (on: string, from: string, words: string) => {
+        const [title] = thingsOf(pkg, partOf(pkg, on));
+        const text = { slide: on, thing: title?.id ?? "", aspect: "text" as const };
+        const to = JSON.parse(JSON.stringify(partNow(pkg, text)).replace(from, words));
+        return { kind: "thing" as const, ...text, to };
+      };
+      const edits = [
+        typed(slide, "Slide 1", "Before"),
+        { ...note, text: "Say", expect: "" },
+        { ...note, text: "Say hello", expect: "Say" },
+        typed(second, "Slide 2", "After"),
+      ];
+      const sends = quark.call(Decks.edit, { deck, changeId: "typed", edits }).pipe(Effect.flip);
+      // Sent again, it answers the same.
+      for (const refusal of [yield* sends, yield* sends])
+        expect(refusal).toMatchObject({ code: "EDIT_UNKEPT", why: "taken" });
+      const words = (yield* quark.agent.call(Tools.outline, { deck })).slides;
+      expect(words.map((each) => each.title)).toEqual(["Before", "After", "Slide 3"]);
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );

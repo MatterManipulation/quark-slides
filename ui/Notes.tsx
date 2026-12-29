@@ -7,8 +7,9 @@ import { outbox } from "./outbox.js";
 /** How long typing pauses before the notes go to the deck. */
 const QUIET_MS = 600;
 
-/** Said when the deck refused the person's notes: someone changed them meanwhile. */
-export const NOTES_REFUSED = "These notes changed meanwhile, so yours aren't saved yet.";
+/** Said when the deck refused the person's notes, whatever the reason. */
+export const NOTES_REFUSED =
+  "These notes couldn't be saved. They stay here until you leave the slide.";
 
 /** The slide's notes as the deck will hold them once the person's edits on their way land:
  * what the next edit of them expects. Computed, never kept, so a refused edit leaves it the
@@ -146,6 +147,7 @@ export function Notes({
             base.current ??= notesAhead(open, slide, index);
             unsent.current = { slide, index, text };
             setDraft(text);
+            if (text === stored) setRefused(false);
             clearTimeout(timer.current);
             timer.current = setTimeout(() => send(text), QUIET_MS);
           }}

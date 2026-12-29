@@ -130,6 +130,14 @@ it("keeps the person's notes when the deck refused them, and saves them over the
     expect: "The agent's",
   });
   expect(container.textContent).not.toContain(NOTES_REFUSED);
+
+  // Refused again, then deleted back to the deck's: nothing is left to say.
+  const problem = { code: "EDIT_UNKEPT", message: "That change didn't keep." };
+  await act(async () => asked[1]?.answer({ outcome: "answered", ok: false, problem }));
+  expect(container.textContent).toContain(NOTES_REFUSED);
+  await write("The agent's");
+  expect(container.textContent).not.toContain(NOTES_REFUSED);
+  expect(asked).toHaveLength(2);
   await act(async () => root.unmount());
 });
 
