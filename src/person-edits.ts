@@ -453,7 +453,7 @@ export const slideMark = (pkg: PptxPackage, slide: string): string | undefined =
   const notesName = ref?.notesPart ? equivalentPartName(pkg, ref.notesPart) : undefined;
   const notes = notesName ? pkg.parts.get(notesName) : undefined;
   if (!notes) return body;
-  return `${body}\0${notes.kind === "xml" ? partMark(notes.xml) : toBase64(notes.bytes)}`;
+  return `${body}\0${notes.kind === "xml" ? partMark(notes.xml) : bytesFingerprint(notes.bytes)}`;
 };
 const partMark = (xml: XmlPart): string => {
   const known = marks.get(xml);
@@ -462,15 +462,12 @@ const partMark = (xml: XmlPart): string => {
   marks.set(xml, made);
   return made;
 };
-/** Every slide's mark by its id, as the backend sends a version's and the window compares its
- * own. One longer than a slide's and its notes' two fingerprints carries notes that didn't parse,
- * whole: its own fingerprint stands for it. */
+/** Every slide's mark by its id: the backend sends a version's, the window compares its own. */
 export const slideMarks = (pkg: PptxPackage): Record<string, string> =>
   Object.fromEntries(
     presentationInfo(pkg).slides.flatMap(({ sldId }) => {
       const mark = slideMark(pkg, sldId);
-      if (mark === undefined) return [];
-      return [[sldId, mark.length > 200 ? bytesFingerprint(new TextEncoder().encode(mark)) : mark]];
+      return mark === undefined ? [] : [[sldId, mark]];
     }),
   );
 /** A part's mark, kept while the part is: an edit makes a new part. */
