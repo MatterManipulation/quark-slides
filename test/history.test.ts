@@ -53,14 +53,17 @@ const slideIds = () => {
   if (!read.ok) throw new Error("The deck reads");
   return presentationInfo(read.pkg).slides.map((slide) => slide.sldId);
 };
-/** `zip` with `value` at `at` in the directory record of each entry `which` names. */
-const mislabelled = (zip: Uint8Array, which: string, at: number, value: number) => {
+/** `zip` with `label` run on the directory record of each entry whose name starts as `which`. */
+const mislabelled = (
+  zip: Uint8Array,
+  which: string,
+  label: (view: DataView, record: number) => void,
+) => {
   const view = new DataView(zip.buffer);
   let record = view.getUint32(zip.length - 6, true);
   while (view.getUint32(record, true) === 0x02014b50) {
     const end = record + 46 + view.getUint16(record + 28, true);
-    if (strFromU8(zip.subarray(record + 46, end)).startsWith(which))
-      view.setUint32(record + at, value, true);
+    if (strFromU8(zip.subarray(record + 46, end)).startsWith(which)) label(view, record);
     record = end + view.getUint16(record + 30, true) + view.getUint16(record + 32, true);
   }
   return zip;
@@ -69,17 +72,33 @@ const mislabelled = (zip: Uint8Array, which: string, at: number, value: number) 
 it("listing a version's changed slides reads only the parts that differ", () => {
   // Slide three is packed in a way nothing reads, so a deck read whole is refused.
   const file = (more: typeof parts) =>
-    mislabelled(zipSync({ ...parts, ...more }), "ppt/slides/slide3.xml", 10, 99);
+    mislabelled(zipSync({ ...parts, ...more }), "ppt/slides/slide3.xml", (view, record) =>
+      view.setUint16(record + 10, 99, true),
+    );
   expect(readPptx(file({})).ok).toBe(false);
   const second = file(written("ppt/slides/slide2.xml", "Title", "Totle"));
   expect(changedSlides(file({}), second)).toEqual([slideIds()[1]]);
   expect(changedSlides(file({}), file({}))).toEqual([]);
 });
 
+it("a deck with a part name too long to write again still lists the slide a version changed", () => {
+  // Each space is written as three letters, which takes the name past what a zip holds.
+  const long = { [`customXml/${"a b".repeat(15_000)}.xml`]: strToU8("<a/>") };
+  const file = (more: typeof parts) => zipSync({ ...parts, ...long, ...more });
+  expect(readPptx(file({})).ok).toBe(true);
+  const second = file(written("ppt/slides/slide2.xml", "Title", "Totle"));
+  expect(changedSlides(file({}), second)).toEqual([slideIds()[1]]);
+});
+
 const types = "[Content_Types].xml";
 const { "ppt/presentation.xml": main, "ppt/_rels/presentation.xml.rels": mainRels } = parts;
 it.each([
-  ["whose zip has no checksums", {}, (zip: Uint8Array) => mislabelled(zip, "", 16, 0)],
+  [
+    "whose zip has no checksums",
+    {},
+    (zip: Uint8Array) =>
+      mislabelled(zip, "", (view, record) => view.setUint32(record + 16, 0, true)),
+  ],
   [
     "whose slides have a general type",
     written(types, /[^"]*presentationml\.slide\+xml/g, "application/xml"),

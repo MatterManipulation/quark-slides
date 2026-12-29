@@ -48,8 +48,9 @@ export const writeKeeping = (from: Opened, pkg: PptxPackage): Uint8Array =>
     from.pkg.parts.get(part.partName) === part ? from.entries.get(part.partName) : undefined,
   );
 
-/** Each part's name and entry by its folded name, or nothing for a zip whose directory doesn't
- * tell one part from another: a name given twice or refused, no checksum, a zip64 size. */
+/** Each part's name and entry by its folded name, or nothing for a file whose directory can't
+ * tell whether a part changed: no zip or an empty one, a name given twice or that a save
+ * can't write, no checksum, a size only zip64 fields give. */
 const entriesOf = (bytes: Uint8Array) => {
   const entries = new Map<string, readonly [part: string, entry: PackedEntry]>();
   for (const [entry, packed] of packedEntries(bytes)) {
@@ -57,11 +58,11 @@ const entriesOf = (bytes: Uint8Array) => {
     const name = normalizePartName(entry);
     if (!name.ok || !isCanonicalPartName(name.partName)) return undefined;
     const key = partNameKey(name.partName);
-    if (entries.has(key) || packed.size === 0xffffffff || (!packed.crc && packed.size))
-      return undefined;
+    const holds = packed.size || (packed.method === 0 && packed.compressed.length);
+    if (entries.has(key) || packed.size === 0xffffffff || (!packed.crc && holds)) return undefined;
     entries.set(key, [name.partName, packed]);
   }
-  return entries;
+  return entries.size ? entries : undefined;
 };
 
 /** The parts that say which slides a deck has and what each one reads. */
@@ -69,9 +70,9 @@ const STRUCTURE = /\.rels$|^\/\[content_types\]\.xml$|\/presentation\.xml$/;
 const empty = strToU8("<same/>");
 const EMPTY: PackedEntry = { method: 0, crc: crc32(empty), size: empty.length, compressed: empty };
 
-/** Two decks' files with each part that is the same in both, by its checksum and size, emptied
- * unless it is `STRUCTURE`: what comparing them needs, at the cost of what differs. No files
- * when nothing differs, and nothing when their directories can't tell (`entriesOf`). */
+/** Two decks' files written again for comparing: a part with the same checksum and size in both
+ * holds only `<same/>`, unless it is `STRUCTURE`. An empty list when every part is the same, and
+ * nothing when a directory can't tell (`entriesOf`) or a file can't be written again. */
 export const onlyDiffering = (
   a: Uint8Array,
   b: Uint8Array,
@@ -92,7 +93,12 @@ export const onlyDiffering = (
         ]),
       ),
     );
-  return [emptied(inA), emptied(inB)];
+  try {
+    return [emptied(inA), emptied(inB)];
+  } catch {
+    // Damaged data, or a name or a count past what the writer takes: the caller reads both whole.
+    return undefined;
+  }
 };
 
 /** Whether `bytes` is a zip whose content types name a template's main part. */

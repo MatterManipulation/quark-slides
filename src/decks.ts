@@ -465,11 +465,11 @@ export const keepVersion = Effect.fn(function* (
 ) {
   const { store, folder } = yield* SlidesLibrary;
   const at = folder(deck.id);
-  const now = new Uint8Array(yield* Effect.promise(() => readFile(deckFile(at))));
+  const now = yield* Effect.promise(() => readFile(deckFile(at)));
   const current = (yield* store.get).decks.find((each) => each.id === deck.id) ?? deck;
   const latest = current.versions.at(-1);
   const before = latest
-    ? new Uint8Array(yield* Effect.promise(() => readFile(versionFile(at, latest.n))))
+    ? yield* Effect.promise(() => readFile(versionFile(at, latest.n)))
     : undefined;
   if (latest && version.reuse && before && Buffer.compare(before, now) === 0) return latest;
   const stamp = new Date().toISOString();
