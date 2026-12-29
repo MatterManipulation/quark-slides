@@ -78,7 +78,7 @@ it("keeps the person's notes when the deck refused them, and saves them over the
         open={open}
         slide={slide}
         index={0}
-        revision={replica.revision}
+        at={`${replica.epoch} ${replica.revision}`}
         shut={false}
         setShut={() => {}}
       />,
@@ -166,7 +166,7 @@ it("leaving the field sends only what wasn't sent yet, against the notes it was 
           open={open}
           slide={slide}
           index={0}
-          revision={replica.revision}
+          at={`${replica.epoch} ${replica.revision}`}
           shut={false}
           setShut={() => {}}
         />,
@@ -196,13 +196,17 @@ it("leaving the field sends only what wasn't sent yet, against the notes it was 
     ]);
     notesBy("person", "Mine");
     await act(async () => {
-      asked[0]?.answer({ outcome: "answered", ok: true, value: { revision: 1 } });
+      asked[0]?.answer({ outcome: "answered", ok: true, value: { epoch: "e1", revision: 1 } });
       replica.follow("e1", changes.at(-1)?.revision ?? 0, changes);
       draw();
     });
     const lands = async (n: number) => {
       await act(async () => {
-        asked[n]?.answer({ outcome: "answered", ok: true, value: { revision: n + 1 } });
+        asked[n]?.answer({
+          outcome: "answered",
+          ok: true,
+          value: { epoch: "e1", revision: n + 1 },
+        });
         replica.follow("e1", changes.at(-1)?.revision ?? 0, changes);
         draw();
       });
@@ -239,6 +243,96 @@ it("leaving the field sends only what wasn't sent yet, against the notes it was 
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("keeps saved notes in the field until the window has the change that holds them", async () => {
+  const bytes = deckBytes();
+  const backend = openStore(pkgOf(bytes));
+  const changes: Change[] = [];
+  backend.subscribe((change: StoreChange) =>
+    changes.push({ revision: change.toRevision, ops: [...(change.ops ?? [])] as never }),
+  );
+  const asked: Asked[] = [];
+  const send: Send = (input) => new Promise((answer) => asked.push({ input, answer }));
+  const replica = new DeckReplica({
+    deck: "deck",
+    epoch: "e1",
+    revision: 0,
+    base: pkgOf(bytes),
+    sessionId: "window-1",
+    outlet: {
+      pending: () => outbox.pending("here", "deck"),
+      put: (edits) => outbox.put("here", "deck", edits, send),
+    },
+  });
+  const off = outbox.answered((_on, _deck, _batch, _ok, at) => replica.accept(at));
+  const slide = presentationInfo(replica.confirmed.package).slides[0]?.sldId ?? "";
+  const open = { on: "here", deck: "deck", replica };
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const draw = () =>
+    act(async () =>
+      root.render(
+        <Notes
+          open={open}
+          slide={slide}
+          index={0}
+          at={`${replica.epoch} ${replica.revision}`}
+          shut={false}
+          setShut={() => {}}
+        />,
+      ),
+    );
+  await draw();
+  const field = () => container.querySelector("textarea") as HTMLTextAreaElement;
+  const type = (text: string) =>
+    act(async () => {
+      field().focus();
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      set?.call(field(), text);
+      field().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const leaves = () => act(async () => field().blur());
+  const notes = (text: string) =>
+    createStoreAutomationHost(backend).execute({
+      operations: [
+        { op: "getSlide", key: { id: slide } },
+        { op: "setSlideNotes", slide: { result: 0 }, text },
+      ],
+    });
+  /** The deck keeps the notes sent last, and its answer comes before its change. */
+  const keeps = (text: string) =>
+    act(async () => {
+      notes(text);
+      const value = { epoch: "e1", revision: backend.revision };
+      asked.at(-1)?.answer({ outcome: "answered", ok: true, value });
+    });
+
+  await type("Mine");
+  await leaves();
+  await keeps("Mine");
+  await act(async () => field().focus());
+  await leaves();
+  expect(field().value).toBe("Mine");
+
+  // Typed on what was saved, so it keeps.
+  await type("Mine, more");
+  await leaves();
+  expect(asked[1]?.input.edits[0]).toMatchObject({ text: "Mine, more", expect: "Mine" });
+  await keeps("Mine, more");
+  await act(async () => field().focus());
+  await leaves();
+  expect(field().value).toBe("Mine, more");
+
+  // The change comes with an agent's after it: the field shows the deck's, though the notes
+  // the window had are the same.
+  notes("Old");
+  replica.follow("e1", backend.revision, changes);
+  await draw();
+  expect(field().value).toBe("Old");
+  off();
+  await act(async () => root.unmount());
 });
 
 it("moving to another slide sends what was typed, against the notes it was typed on", async () => {
@@ -284,7 +378,7 @@ it("moving to another slide sends what was typed, against the notes it was typed
           open={open}
           slide={slide}
           index={index}
-          revision={replica.revision}
+          at={`${replica.epoch} ${replica.revision}`}
           shut={false}
           setShut={() => {}}
         />,

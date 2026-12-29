@@ -40,6 +40,7 @@ const IN = 914_400;
 /** Two slides, each a title (id 2) and a body (id 3). */
 const twoSlides = () =>
   buildPptx({
+    media: [{ name: "logo.png", contentType: "image/png", bytes: new Uint8Array(3) }],
     slides: ["One", "Two"].map((name) => ({
       layout: "blank" as const,
       shapes: [2, 3]
@@ -76,12 +77,12 @@ function backendOver(first: Uint8Array) {
   /** Holds the next edit's answer once it ran, then loses it. */
   let losing: Promise<void> | undefined;
   let garbled = false;
-  const tell = () =>
-    port.set(
-      Decks.deck,
-      { epoch: `e${run}`, revision: store.revision, changes: [...changes] },
-      { deck: "d1" },
-    );
+  let quiet = false;
+  let arriving = Promise.resolve();
+  const at = () => ({ epoch: `e${run}`, revision: store.revision });
+  const tell = () => {
+    if (!quiet) port.set(Decks.deck, { ...at(), changes: [...changes] }, { deck: "d1" });
+  };
   const opens = (bytes: Uint8Array) => {
     stop();
     run += 1;
@@ -89,7 +90,13 @@ function backendOver(first: Uint8Array) {
     store = openStore(pkgOf(bytes));
     changes = [];
     stop = store.subscribe((change: StoreChange) => {
-      changes.push({ revision: change.toRevision, ops: [...(change.ops ?? [])] as never });
+      const ops = (change.ops ?? []).map((op) => {
+        if (op.op !== "addPart" || !("base64" in op)) return op;
+        const file = `/media${op.part}`;
+        files.set(file, Buffer.from(op.base64 ?? "", "base64"));
+        return { op: op.op, part: op.part, file };
+      });
+      changes.push({ revision: change.toRevision, ops: ops as never });
     });
     tell();
   };
@@ -98,7 +105,7 @@ function backendOver(first: Uint8Array) {
   port.on(Decks.edit, async ({ changeId, edits }) => {
     if (!applied.has(changeId)) {
       const made = thingOps(store.package, edits as readonly ThingEdit[]);
-      if ("unkept" in made) throw new EditUnkept({ why: made.unkept });
+      if ("unkept" in made) throw new EditUnkept({ why: made.unkept, ...at() });
       if (made.ops.length) store.transact(made.ops, { label: "person", recordsHistory: false });
       applied.set(changeId, store.revision);
       tell();
@@ -110,9 +117,10 @@ function backendOver(first: Uint8Array) {
       const message = "It may have run.";
       throw testFailure({ code: "UNEXPECTED", message, detail: { mayHaveRun: true } });
     }
-    return { revision: store.revision };
+    return at();
   });
   vi.stubGlobal("fetch", async (url: string) => {
+    if (url.includes("/media")) await arriving;
     const bytes = garbled ? new Uint8Array(9) : files.get(new URL(url).pathname);
     garbled = false;
     return bytes ? new Response(bytes.slice()) : new Response(null, { status: 404 });
@@ -128,6 +136,29 @@ function backendOver(first: Uint8Array) {
         lose = resolve;
       });
       return lose;
+    },
+    /** What the deck's computer tells of its commits waits until the function this gives runs:
+     * an edit's answer comes first. */
+    holdsFeed() {
+      quiet = true;
+      return () => {
+        quiet = false;
+        tell();
+      };
+    },
+    /** As `holdsFeed`, for the pictures its commits add. */
+    holdsPictures() {
+      let arrive = () => {};
+      arriving = new Promise((resolve) => {
+        arrive = resolve;
+      });
+      return arrive;
+    },
+    agentAddsPicture() {
+      const part = "/ppt/media/new.png";
+      const done = store.transact([{ op: "addPart", part, base64: "AAEC" }], { label: "agent" });
+      if (!done.ok) throw new Error(`the agent's picture: ${JSON.stringify(done.rejection)}`);
+      tell();
     },
     garbleNextFile: () => {
       garbled = true;
@@ -184,6 +215,16 @@ async function windowOn(backend: ReturnType<typeof backendOver>) {
     if (now.kind !== "ready") throw new Error(`the deck is ${now.kind}`);
     return now.open;
   };
+  /** The person moves the title of the slide shown, which an agent just deleted. */
+  const movesTitle = () =>
+    act(async () => {
+      const { editor } = open();
+      const caret = editor.snapshot().selection;
+      const title = editor.snapshot().shapes?.[1]?.nodeId ?? "";
+      editor.setSelection({ kind: "shapes", nodeIds: [title] });
+      expect(editor.exec({ type: "nudge", dx: IN, dy: 0 })).toMatchObject({ ok: true });
+      editor.setSelection(caret);
+    });
   const { editor } = open();
   editor.goToSlide(1);
   const nodeId = editor.snapshot().shapes?.[0]?.nodeId ?? "";
@@ -192,6 +233,7 @@ async function windowOn(backend: ReturnType<typeof backendOver>) {
   return {
     kinds,
     open,
+    movesTitle,
     types: (text: string) =>
       act(async () => {
         for (const char of text)
@@ -295,32 +337,34 @@ it("lands an edit once when the deck opens again before its answer comes, and th
   expect(editor.snapshot().shapes).toHaveLength(3);
   expect(window.open().editor).toBe(editor);
   expect(written(window.open().replica.shown)).toEqual(written(backend.pkg()));
+
+  // The answer the second time is one the new epoch reaches: a refused edit is taken back.
+  backend.port.fail(Decks.edit, new EditUnkept({ why: "changed", epoch: "e2", revision: 0 }));
+  await act(async () => {
+    editor.setSelection({ kind: "shapes", nodeIds: [nodeId] });
+    expect(editor.exec({ type: "nudge", dx: IN, dy: 0 })).toMatchObject({ ok: true });
+  });
+  await settle();
+  expect(written(window.open().replica.shown)).toEqual(written(backend.pkg()));
   await window.leaves();
 });
 
 it("loses nothing the deck took, or typed since, when it refuses an edit before the new bytes are here", async () => {
   const backend = backendOver(twoSlides());
   const window = await windowOn(backend);
-  const { editor, replica } = window.open();
+  const { replica } = window.open();
   const arrive = backend.port.hold(Decks.source);
   await act(async () => backend.reopens());
   await window.types(" more");
   await settle();
   expect(said(backend.pkg(), 1, "3")).toBe("Two more body");
-  const caret = editor.snapshot().selection;
 
-  // The person moves the title an agent just deleted: refused.
   await act(async () => backend.agentDeletes(1, "2"));
-  const title = editor.snapshot().shapes?.[1]?.nodeId ?? "";
-  await act(async () => {
-    editor.setSelection({ kind: "shapes", nodeIds: [title] });
-    expect(editor.exec({ type: "nudge", dx: IN, dy: 0 })).toMatchObject({ ok: true });
-  });
+  await window.movesTitle();
   await settle();
   expect(outbox.lane("Here", "d1").refused).toBeDefined();
   expect(said(replica.shown, 1, "3")).toBe("Two more body");
 
-  editor.setSelection(caret);
   await window.types("!");
   await settle();
   await act(async () => arrive());
@@ -330,10 +374,109 @@ it("loses nothing the deck took, or typed since, when it refuses an edit before 
   expect(written(replica.shown)).toEqual(written(backend.pkg()));
 
   // Once on the new bytes, a refused edit is taken back at once, as ever.
-  backend.port.fail(Decks.edit, new EditUnkept({ why: "changed" }));
+  backend.port.fail(Decks.edit, new EditUnkept({ why: "changed", epoch: "e2", revision: 0 }));
   await window.types("?");
   await settle();
   expect(written(replica.shown)).toEqual(written(backend.pkg()));
+  await window.leaves();
+});
+
+it("loses nothing the deck took when it refuses an edit before the window hears of the new epoch", async () => {
+  const backend = backendOver(twoSlides());
+  const window = await windowOn(backend);
+  const { replica } = window.open();
+  const hears = backend.holdsFeed();
+  backend.reopens();
+  await window.types(" more");
+  await settle();
+  backend.agentDeletes(1, "2");
+  await window.movesTitle();
+  await settle();
+  expect(outbox.lane("Here", "d1").refused).toBeDefined();
+  expect(said(replica.shown, 1, "3")).toBe("Two more body");
+
+  await window.types("!");
+  await settle();
+  await act(async () => hears());
+  await settle();
+  expect(window.kinds).toEqual(["opening", "ready"]);
+  expect(said(backend.pkg(), 1, "3")).toBe("Two more! body");
+  expect(written(replica.shown)).toEqual(written(backend.pkg()));
+  await window.leaves();
+});
+
+it("loses nothing the deck took while an earlier change's picture is on its way", async () => {
+  const backend = backendOver(twoSlides());
+  const window = await windowOn(backend);
+  const { replica } = window.open();
+  const arrive = backend.holdsPictures();
+  await act(async () => backend.agentAddsPicture());
+  await window.types(" more");
+  await settle();
+  backend.agentDeletes(1, "2");
+  await window.movesTitle();
+  await settle();
+  expect(outbox.lane("Here", "d1").refused).toBeDefined();
+  expect(said(replica.shown, 1, "3")).toBe("Two more body");
+
+  await window.types("!");
+  await settle();
+  await act(async () => arrive());
+  await settle();
+  expect(said(backend.pkg(), 1, "3")).toBe("Two more! body");
+  expect(written(replica.shown)).toEqual(written(backend.pkg()));
+  await window.leaves();
+});
+
+it("keeps what the deck took when an older change lands after its answer", async () => {
+  const backend = backendOver(twoSlides());
+  const window = await windowOn(backend);
+  const { replica } = window.open();
+  const arrive = backend.holdsPictures();
+  await act(async () => backend.agentAddsPicture());
+  const hears = backend.holdsFeed();
+  await window.types(" more");
+  await settle();
+  await act(async () => arrive());
+  await settle();
+  expect(said(replica.shown, 1, "3")).toBe("Two more body");
+  await window.types("!");
+  await act(async () => hears());
+  await settle();
+  expect(said(backend.pkg(), 1, "3")).toBe("Two more! body");
+  expect(written(replica.shown)).toEqual(written(backend.pkg()));
+  await window.leaves();
+});
+
+it("never waits for an older epoch than the one it is on", async () => {
+  const backend = backendOver(twoSlides());
+  const window = await windowOn(backend);
+  await act(async () => backend.reopens());
+  await settle();
+  const { replica } = window.open();
+  replica.accept({ epoch: "e1", revision: 9 });
+  expect(replica.caughtUp()).toBe(true);
+  replica.accept({ epoch: "e2", revision: 1 });
+  replica.accept({ epoch: "e1", revision: 9 });
+  expect(replica.caughtUp()).toBe(false);
+  await act(async () => backend.agentWrites(0, "2", "An agent's title"));
+  await settle();
+  expect(replica.caughtUp()).toBe(true);
+  await window.leaves();
+});
+
+it("takes a refused edit back after an agent's change was followed meanwhile", async () => {
+  const backend = backendOver(twoSlides());
+  const window = await windowOn(backend);
+  const send = backend.port.hold(Decks.edit);
+  await window.types("!");
+  await act(async () => backend.agentWrites(0, "2", "An agent's title"));
+  await settle();
+  backend.port.fail(Decks.edit, new EditUnkept({ why: "changed", epoch: "e1", revision: 1 }));
+  await act(async () => send());
+  await settle();
+  expect(outbox.lane("Here", "d1").refused).toBeDefined();
+  expect(written(window.open().replica.shown)).toEqual(written(backend.pkg()));
   await window.leaves();
 });
 

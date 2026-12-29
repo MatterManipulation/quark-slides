@@ -6,6 +6,7 @@ import type { PptxEditorInstance } from "../engine/core/src/editor/pptx-editor-t
 import type { FontSource } from "../engine/core/src/layout/index.ts";
 import { readPptx } from "../engine/core/src/store/index.ts";
 import type { DeckLive, PersonEdit } from "../src/model.js";
+import { DeckFileFailed } from "./deck-files.js";
 import { outbox, type Send } from "./outbox.js";
 import { DeckReplica } from "./replica.js";
 import { translate } from "./words.js";
@@ -19,8 +20,6 @@ export class OpenDeck {
   readonly deck: string;
   readonly on: string;
   readonly bytes: Uint8Array;
-  /** The epoch the backend is at: another than `epoch` while its bytes are on their way. */
-  heard: string;
   #send: Send;
   #offAnswers: () => void;
 
@@ -35,10 +34,9 @@ export class OpenDeck {
     this.deck = input.deck;
     this.on = input.on;
     this.bytes = input.bytes;
-    this.heard = input.epoch;
     this.#send = input.send;
     const read = readPptx(input.bytes);
-    if (!read.ok) throw new Error("The deck's bytes don't read");
+    if (!read.ok) throw new DeckFileFailed("Slides couldn't read this deck's file.");
     windows += 1;
     this.replica = new DeckReplica({
       deck: input.deck,
@@ -63,12 +61,12 @@ export class OpenDeck {
     this.replica.beforeRebase = () => {
       this.editor.finishOpening();
     };
-    // A batch the deck refused: what it would have changed is taken back from the deck. Not
-    // while another epoch's bytes are on their way, as the deck here lacks what that epoch
-    // took: going on from them takes every part again.
-    this.#offAnswers = outbox.answered((on, deck, _batch, ok) => {
-      if (on === this.on && deck === this.deck && !ok && this.heard === this.epoch)
-        this.replica.rebase([]);
+    // A batch the deck refused: what it would have changed is taken back from the deck, at once
+    // or, while the deck here lacks edits the backend took, as it follows those.
+    this.#offAnswers = outbox.answered((on, deck, _batch, ok, at) => {
+      if (on !== this.on || deck !== this.deck) return;
+      this.replica.accept(at);
+      if (!ok && this.replica.caughtUp()) this.replica.rebase([]);
     });
   }
 

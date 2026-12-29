@@ -5,18 +5,27 @@
 import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "@effect/vitest";
+import { expect, it, vi } from "@effect/vitest";
 import { runQuark } from "@matter/testing";
 import * as Effect from "effect/Effect";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { openStore } from "../engine/core/src/automation/commands/open-store.ts";
 import { presentationInfo, readPptx } from "../engine/core/src/store/index.ts";
+import { nextEpoch } from "../src/decks.js";
 import { partNow, thingsOf } from "../src/person-edits.js";
 import { Decks, Tools } from "../src/service.js";
 import { addSteps, duplicateSteps } from "../ui/slide-steps.js";
 import { edit, fill, layoutId, quarkFolder, scratch } from "./support.js";
 
 const yes = () => runQuark({ folder: quarkFolder, answer: () => "confirmed" });
+
+it("names each store after the last, even when the clock is set back", () => {
+  const first = nextEpoch();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() - 3_600_000);
+  const next = [nextEpoch(), nextEpoch()];
+  clock.mockRestore();
+  expect([first, ...next].sort()).toEqual([first, ...next]);
+});
 
 /** A deck of three slides with titles, and the window's view of its first slide. */
 const threeSlides = (quark: Effect.Success<ReturnType<typeof yes>>) =>
@@ -69,12 +78,17 @@ it.effect(
       expect(after.things[0]?.text).toBe("Board review");
 
       // An agent writes the same title, then the window's call goes again (its answer was
-      // lost): it answers as the first time and sets nothing, even after a restart.
+      // lost): it sets nothing, even after a restart, and answers where the deck is now.
       yield* fill(quark, deck, first, "The agent's title");
+      const live = yield* quark.follow(Decks.deck, { deck });
+      const { epoch, revision } = yield* live.until((value) => value.revision > once.revision);
       const twice = yield* quark.call(Decks.edit, { deck, changeId: "typed-1", edits });
-      expect(twice.revision).toBe(once.revision);
+      expect(twice).toEqual({ epoch, revision });
+      expect(epoch).toBe(once.epoch);
       yield* quark.restart;
-      yield* quark.call(Decks.edit, { deck, changeId: "typed-1", edits });
+      const later = yield* quark.call(Decks.edit, { deck, changeId: "typed-1", edits });
+      expect(later.epoch > epoch).toBe(true);
+      expect(later.revision).toBe(0);
       expect((yield* quark.agent.call(Tools.read, { deck, slide: first })).things[0]?.text).toBe(
         "The agent's title",
       );

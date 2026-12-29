@@ -211,8 +211,9 @@ export const makeWindowActs = (open: Open) =>
           ),
         ),
       );
-      if (done.unkept) return yield* new EditUnkept({ why: done.unkept });
-      return { revision: done.revision };
+      const { epoch, revision } = done;
+      if (done.unkept) return yield* new EditUnkept({ why: done.unkept, epoch, revision });
+      return { epoch, revision };
     });
 
     const saveVersion = Effect.fn(function* ({ deck: ref, note }: { deck: string; note?: string }) {

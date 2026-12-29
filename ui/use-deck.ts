@@ -83,18 +83,17 @@ export function useOpenDeck(
     let live = true;
     setUnread(undefined);
     got.current = new Map();
-    void fetched(file.path).then(
-      (bytes) => {
+    void fetched(file.path)
+      .then((bytes) => {
         if (!live || !faces) return;
         if (isOpen()) return setNext({ epoch: file.epoch, bytes });
         const made = new OpenDeck({ deck, on, epoch: file.epoch, bytes, faces, send });
         setOpen(made);
         void made.open(start());
-      },
-      (error: unknown) => {
+      })
+      .catch((error: unknown) => {
         if (live) setUnread(error instanceof DeckFileFailed ? error.message : String(error));
-      },
-    );
+      });
     return () => {
       live = false;
     };
@@ -109,8 +108,10 @@ export function useOpenDeck(
       of: typeof value,
       bytes: Uint8Array | undefined,
     ) => {
+      // The deck took an edit since `of`: what the feed brings next has it.
+      if (!of || !now.replica.caughtUp(of)) return;
       if (bytes) setNext(undefined);
-      if (!of || now.follow({ ...of, changes }, bytes)) return;
+      if (now.follow({ ...of, changes }, bytes)) return;
       setOpen(undefined);
       source.again();
     },
@@ -118,7 +119,6 @@ export function useOpenDeck(
   useEffect(() => {
     if (!open || !value) return;
     open.send = send;
-    open.heard = value.epoch;
     // Another epoch's changes wait for the bytes they are of.
     const bytes =
       open.epoch !== value.epoch && next?.epoch === value.epoch ? next.bytes : undefined;
@@ -158,12 +158,12 @@ export function useSnapshot(open: OpenDeck): EditorSnapshot {
   );
 }
 
-/** The replica's revision, live: moves when the backend's commits land. */
+/** The replica's epoch and revision, live: moves when the backend's commits land. */
 export function useReplica(open: OpenDeck) {
-  const hears = (listener: () => void) => open.replica.subscribe(listener);
-  // Another epoch counts from 0 again, so its deck can differ at the same revision.
-  useSyncExternalStore(hears, () => open.replica.epoch);
-  return useSyncExternalStore(hears, () => open.replica.revision);
+  return useSyncExternalStore(
+    (listener) => open.replica.subscribe(listener),
+    () => `${open.replica.epoch} ${open.replica.revision}`,
+  );
 }
 
 /** What Undo or Redo last couldn't do, live. */

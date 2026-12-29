@@ -48,6 +48,7 @@ import {
   thingOps,
   thingsOf,
 } from "../src/person-edits.js";
+import type { DeckAt } from "./outbox.js";
 
 /** What is on its way to the backend, and where it goes. */
 export interface Outlet {
@@ -103,10 +104,13 @@ export class DeckReplica implements EditorCollaborationSession {
   confirmed: PptxDocumentStore;
   #epoch: string;
   #revision: number;
+  /** The furthest the backend answered an edit of the person's at. */
+  #accepted: DeckAt = { epoch: "", revision: 0 };
   #outlet: Outlet;
   #undo: Gesture[] = [];
   #redo: Gesture[] = [];
-  /** Parts the person changed in the editor since they were last taken from `confirmed`. */
+  /** Parts the person changed since they were last taken from `confirmed`, or that were taken
+   * with an edit on its way applied. */
   #dirty = new Set<string>();
   #listeners = new Set<() => void>();
   /** While the replica itself writes the editor's store. */
@@ -136,6 +140,15 @@ export class DeckReplica implements EditorCollaborationSession {
   }
   get revision() {
     return this.#revision;
+  }
+  /** The backend answered an edit of the person's, at `at`. */
+  accept({ epoch = "", revision = 0 }: Partial<DeckAt>) {
+    if (reaches({ epoch, revision }, this.#accepted)) this.#accepted = { epoch, revision };
+  }
+  /** Whether the deck at `at` has every edit the backend answered, which its feed can bring
+   * after the answer. Until `confirmed` does, a part taken from it loses the person's words. */
+  caughtUp(at: DeckAt = this) {
+    return reaches(at, this.#accepted);
   }
   /** What Undo or Redo last couldn't do, until the next step or the person puts it away. */
   get said() {
@@ -371,15 +384,16 @@ export class DeckReplica implements EditorCollaborationSession {
       .pending()
       .filter((edit): edit is ThingEdit => edit.kind === "thing");
     const wanted = new Set([...parts, ...this.#dirty]);
+    this.#dirty.clear();
     const scratch = openStoreOver(this.confirmed.package);
     // Each edit on its way applies on its own: one that can't keep any more is left out.
     for (const edit of pending) {
       const made = thingOps(scratch.package, [edit]);
       if ("unkept" in made) continue;
       if (made.ops.length && scratch.transact(made.ops, { origin: "remote" }).ok)
-        for (const op of made.ops) wanted.add(op.part);
+        for (const op of made.ops) this.#dirty.add(op.part);
     }
-    this.#dirty.clear();
+    for (const part of this.#dirty) wanted.add(part);
     const shown = port.package();
     const target = mixed(shown, scratch.package, wanted);
     const diff = diffPackages(shown, target);
@@ -391,6 +405,10 @@ export class DeckReplica implements EditorCollaborationSession {
     return presentationInfo(this.confirmed.package).slides.map((slide) => slide.sldId);
   }
 }
+
+/** Whether a deck at `at` is as far as `to`: epochs sort in the order their stores opened. */
+const reaches = (at: DeckAt, to: DeckAt) =>
+  at.epoch > to.epoch || (at.epoch === to.epoch && at.revision >= to.revision);
 
 /** A store over a package to try edits on, which nothing else sees. */
 const openStoreOver = (pkg: PptxPackage) => openStore(pkg);
