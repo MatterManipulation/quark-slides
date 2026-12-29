@@ -16,13 +16,16 @@ const MIME: Readonly<Record<string, string>> = {
   bmp: "image/bmp",
 };
 
-/** One link per picture's bytes for the page's life: a slide painted again reuses it. */
+/** One link per picture's bytes while a package holds them: a slide painted again reuses it, and
+ * a closed show's or version's pictures are let go with it. */
 const urls = new WeakMap<Uint8Array, string>();
+const gone = new FinalizationRegistry<string>((url) => URL.revokeObjectURL(url));
 const urlOf = (bytes: Uint8Array, mime: string) => {
   const have = urls.get(bytes);
   if (have) return have;
   const made = URL.createObjectURL(new Blob([bytes.slice()], { type: mime }));
   urls.set(bytes, made);
+  gone.register(bytes, made);
   return made;
 };
 

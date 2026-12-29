@@ -37,6 +37,7 @@ import {
   renameDeck,
   restoreDeck,
   showSlide,
+  slideCountOf,
   slidesTouched,
 } from "./decks.js";
 import {
@@ -151,15 +152,14 @@ export const withPictures = Effect.fn(function* (operations: readonly Record<str
 
 export const makeTools = (open: Open, pages: Pages) => {
   const decks = Effect.fn(function* () {
-    const { store, serial } = yield* SlidesLibrary;
+    const { store } = yield* SlidesLibrary;
     const library = yield* store.get;
     const listed = [];
     for (const deck of library.decks) {
-      const live = yield* serial(liveOf(open, deck));
       listed.push({
         id: deck.id,
         name: deck.name,
-        slides: presentationInfo(live.store.package).slides.length,
+        slides: yield* slideCountOf(open, deck),
         latestVersion: deck.versions.at(-1)?.n ?? 1,
         openComments: openComments(library.comments, deck.id).length,
       });
