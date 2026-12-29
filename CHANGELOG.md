@@ -4,6 +4,7 @@
 
 - A phone held sideways, or any short window, gives the slide all the height: the slides are a narrow rail beside it, the deck's row is one line with the zoom and the speaker notes, and notes, comments and versions open beside the slide. The slide is always fitted whole, however little room it has, and so is a slide show's and the presenter view's.
 - Moving through a long deck is quick: showing another slide no longer lays out every picture in the slide list again, which took about half a second a slide in a deck of 100.
+- Dragging and typing in a long deck are smoother on screens of ordinary density.
 
 ## 0.1.0
 
