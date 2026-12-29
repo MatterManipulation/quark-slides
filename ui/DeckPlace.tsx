@@ -105,7 +105,7 @@ function Opening(props: Props & { deck: DeckRecord; comments: readonly CommentRe
         Opening {props.deck.name}…
       </ListState>
     );
-  return <Workspace {...props} opened={opening.open} show={opening.show} />;
+  return <Workspace {...props} opened={opening.open} latest={opening.latest} show={opening.show} />;
 }
 
 /** The last `show` request consumed per deck in this page, so reopening a deck later doesn't
@@ -119,6 +119,7 @@ function Workspace({
   deck,
   comments,
   opened: open,
+  latest,
   show,
   params,
   client,
@@ -126,6 +127,7 @@ function Workspace({
   deck: DeckRecord;
   comments: readonly CommentRecord[];
   opened: OpenDeck;
+  latest: string;
   show: { readonly slide: string; readonly id: string } | undefined;
 }) {
   const navigate = useNavigate<typeof views>();
@@ -162,10 +164,10 @@ function Workspace({
   const numbers = useMemo(() => new Map(ids.map((id, at) => [id, at + 1])), [ids]);
   const confirmed = open.replica.confirmed.package;
   const changed = useChangedSince(
-    client,
     deck.id,
     deck.versions.at(-1)?.n,
     useMemo(() => confirmed, [revision, confirmed]),
+    followed !== latest,
   );
   const arrived = useArrived(open, followed);
   // What Undo said is about the last step: moving to another slide or thing puts it away.

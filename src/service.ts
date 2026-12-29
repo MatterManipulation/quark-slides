@@ -119,6 +119,14 @@ export const Decks = defineService("decks", {
     errors: [DeckNotFound, VersionNotFound],
     timeout: DECK_WORK,
   },
+  /** A kept version's slide marks by slide id (`slideMarks`), which a window compares its own
+   * slides' with: far less than the version's file. */
+  versionMarks: {
+    input: { ...deckId, version: VersionNumber },
+    output: Schema.Record(Schema.String, Schema.String),
+    errors: [DeckNotFound, VersionNotFound],
+    timeout: DECK_WORK,
+  },
   /** Makes the deck a kept version again, once the person says yes; what it was is kept. */
   restore: {
     input: { ...deckId, version: VersionNumber },

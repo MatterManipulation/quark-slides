@@ -54,7 +54,20 @@ export default defineQuark({
           const state = yield* State.memory(Decks.deck, yield* SubscriptionRef.get(feed));
           return {
             state,
-            work: Stream.runForEach(SubscriptionRef.changes(feed), (value) => state.set(value)),
+            // A change sends only what differs, so an edit never sends the earlier ones again.
+            work: Stream.runForEach(SubscriptionRef.changes(feed), (value) =>
+              state.change((draft) => {
+                // Within an epoch changes are only added; a new epoch starts the list again.
+                const kept = draft.epoch === value.epoch ? draft.changes.length : 0;
+                draft.changes.length = kept;
+                for (const change of value.changes.slice(kept))
+                  draft.changes.push({ ...change, ops: [...change.ops] });
+                draft.epoch = value.epoch;
+                draft.revision = value.revision;
+                if (value.show) draft.show = value.show;
+                else delete draft.show;
+              }),
+            ),
           };
         }),
         source: Effect.fn(function* ({ deck: ref }) {

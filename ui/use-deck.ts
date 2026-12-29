@@ -17,6 +17,8 @@ export type DeckOpening =
   | {
       readonly kind: "ready";
       readonly open: OpenDeck;
+      /** The backend's last change, which `open` follows once its pictures are fetched. */
+      readonly latest: string;
       readonly show?: { readonly slide: string; readonly id: string };
     };
 
@@ -148,7 +150,12 @@ export function useOpenDeck(
   if (live.kind === "failed") return { kind: "failed", problem: live.problem };
   if (source.kind === "failed") return { kind: "failed", problem: source.problem };
   if (!open) return { kind: "opening" };
-  return { kind: "ready", open, ...(value?.show ? { show: value.show } : {}) };
+  return {
+    kind: "ready",
+    open,
+    latest: value ? `${value.epoch} ${value.revision}` : "",
+    ...(value?.show ? { show: value.show } : {}),
+  };
 }
 
 /** The editor's snapshot, live. */
