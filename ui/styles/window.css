@@ -691,11 +691,19 @@
   overflow-y: auto;
   padding: 12px 10px 24px 6px;
   list-style: none;
+  /* The window asks for the list's height each time another slide is shown: without this the
+     browser lays out every slide's live picture again to answer. */
+  contain: size;
+  /* Its own layer: without this the browser goes through every piece of every slide's picture for
+     each frame of the window, on a screen of ordinary density. */
+  will-change: scroll-position;
 }
 .slides-list[data-strip] {
   flex-direction: row;
   gap: 8px;
   height: auto;
+  /* As high as its pictures. */
+  contain: none;
   overflow-x: auto;
   overflow-y: hidden;
   padding: 6px 12px 10px;

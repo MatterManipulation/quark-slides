@@ -41,7 +41,9 @@ import {
   type PptxOp,
   type PptxPackage,
   presentationInfo,
+  REL,
   readPptx,
+  relationshipsOf,
   relsPartName,
   type StoreChange,
 } from "../engine/core/src/store/index.ts";
@@ -59,8 +61,9 @@ import {
 } from "./errors.js";
 import { SlidesLibrary } from "./library.js";
 import { type PictureFile, slideSvg } from "./look.js";
-import type { AgentRecord, Change, DeckLive, DeckRecord, Reason, SlidePreview } from "./model.js";
-import { isTemplate, type Opened, opened, writeKeeping } from "./package-bytes.js";
+import type { AgentRecord, Change, DeckLive, DeckRecord, Reason } from "./model.js";
+import { SlidePreview } from "./model.js";
+import { isTemplate, type Opened, onlyDiffering, opened, writeKeeping } from "./package-bytes.js";
 import type { Measurer } from "./text.js";
 
 /** A deck open this run. */
@@ -70,7 +73,8 @@ export interface Live {
   /** The file of the deck's bytes as the store opened them, for windows to fetch: a deck's
    * bytes are too large for a call's answer. */
   readonly source: string;
-  readonly opened: Opened;
+  /** The deck's file as opened or last saved, which the next save copies untouched parts from. */
+  readonly saved: Ref.Ref<Opened>;
   readonly store: PptxDocumentStore;
   readonly host: AutomationHost;
   /** Runs a batch on `host` whose commit `admit` decides on, seeing the deck as it is and as
@@ -133,8 +137,13 @@ const AppliedChangesJson = Schema.fromJsonString(Schema.Array(AppliedChangeSchem
 const writeWhole = (path: string, bytes: Uint8Array) =>
   Effect.promise(async () => {
     const part = `${path}.${randomUUID()}.part`;
-    await writeFile(part, bytes);
-    await rename(part, path);
+    try {
+      await writeFile(part, bytes);
+      await rename(part, path);
+    } catch (error) {
+      await rm(part, { force: true }).catch(() => {});
+      throw error;
+    }
   });
 
 /** A deck by its id, or by a name only it has. */
@@ -258,7 +267,15 @@ const hostOver = (store: PptxDocumentStore, measurer: Measurer, slideIdsAbove?: 
   return { host, executeAdmitted };
 };
 
-/** A store and host over `bytes`, which the caller already knows read. */
+/** A store over `bytes`, which the caller already knows read. */
+const storeOf = (bytes: Uint8Array) => {
+  const read = readPptx(bytes);
+  return read.ok
+    ? Effect.succeed(openStore(read.pkg))
+    : Effect.die(new Error(`A kept deck didn't read: ${read.error.reason}`));
+};
+
+/** That store and a host over it. */
 const openBytes = Effect.fn(function* (
   bytes: Uint8Array,
   epoch = randomUUID(),
@@ -266,15 +283,12 @@ const openBytes = Effect.fn(function* (
   slideIdsAbove?: number,
 ) {
   const { measurer } = yield* SlidesLibrary;
-  const read = readPptx(bytes);
-  if (!read.ok)
-    return yield* Effect.die(new Error(`A kept deck didn't read: ${read.error.reason}`));
-  const store = openStore(read.pkg);
+  const store = yield* storeOf(bytes);
   const { host, executeAdmitted } = hostOver(store, yield* measurer, slideIdsAbove);
   return {
     epoch,
     source,
-    opened: opened(store.package, bytes),
+    saved: yield* Ref.make(opened(store.package, bytes)),
     store,
     host,
     executeAdmitted,
@@ -291,13 +305,21 @@ export const feedOf = Effect.fn(function* (open: Open, deck: string) {
   return made;
 });
 
+let lastEpoch = 0;
+/** Names a store as it opens. Within a run, names sort in the order the stores opened, even if
+ * the clock is set back: a window tells an older store's late answer by it. */
+export const nextEpoch = () => {
+  lastEpoch = Math.max(Date.now(), lastEpoch + 1);
+  return `${lastEpoch}-${randomUUID()}`;
+};
+
 /** The deck open this run, opened from its file the first time. Run in the lane. */
 export const liveOf = Effect.fn(function* (open: Open, deck: DeckRecord) {
   const have = (yield* Ref.get(open.decks)).get(deck.id);
   if (have) return have;
   const { folder } = yield* SlidesLibrary;
   const at = folder(deck.id);
-  const epoch = randomUUID();
+  const epoch = nextEpoch();
   const source = openedFile(at, epoch);
   // The file the store opens is kept as it is for the run: a link to the deck's file (which
   // each commit replaces, never writes into), or a copy where links can't be made. What
@@ -318,6 +340,14 @@ export const liveOf = Effect.fn(function* (open: Open, deck: DeckRecord) {
     changes: [],
   }));
   return live;
+});
+
+/** How many slides `deck` has: its record's count, or the deck's own where the record has none. */
+export const slideCountOf = Effect.fn(function* (open: Open, deck: DeckRecord) {
+  if (deck.slideCount !== undefined) return deck.slideCount;
+  const { serial } = yield* SlidesLibrary;
+  const live = yield* serial(liveOf(open, deck));
+  return presentationInfo(live.store.package).slides.length;
 });
 
 /** Tells any open window of `deck` to move to `slide`, each call with a fresh id so even a
@@ -359,10 +389,12 @@ export const commit = Effect.fn(function* <A>(
       revision: change.toRevision,
       ops: yield* Effect.forEach(change.ops ?? [], (op) => fileMedia(folder(deck.id), op)),
     });
-  yield* writeWhole(
-    deckFile(folder(deck.id)),
-    writeKeeping(live.opened, packageForSave(live.store.package)),
+  const { bytes, saved } = writeKeeping(
+    yield* Ref.get(live.saved),
+    packageForSave(live.store.package),
   );
+  yield* writeWhole(deckFile(folder(deck.id)), bytes);
+  yield* Ref.set(live.saved, saved);
   const slideCount = presentationInfo(live.store.package).slides.length;
   const held = Math.max(heldBefore, highestSlideId(live.store.package));
   const updatedAt = new Date().toISOString();
@@ -436,10 +468,21 @@ export const slidesTouched = (
   });
 };
 
-/** The slides `next` changed or added since `before`. */
+/** Whether every slide the deck's relationships name reads as one. */
+const readsEverySlide = (pkg: PptxPackage) => {
+  const { presentationPart, slides } = presentationInfo(pkg);
+  const named = relationshipsOf(pkg, presentationPart).filter((rel) => rel.type === REL.slide);
+  return named.length === slides.length;
+};
+
+/** The slides `next` changed or added since `before`. Parts both files hold alike aren't read,
+ * unless a slide or the presentation can't be told without them. */
 export const changedSlides = (before: Uint8Array, next: Uint8Array): string[] => {
-  const a = readPptx(before);
-  const b = readPptx(next);
+  const differing = onlyDiffering(before, next);
+  if (differing?.length === 0) return [];
+  let [a, b] = (differing ?? [before, next]).map((bytes) => readPptx(bytes));
+  if (differing && !(a.ok && b.ok && readsEverySlide(a.pkg) && readsEverySlide(b.pkg)))
+    [a, b] = [readPptx(before), readPptx(next)];
   if (!a.ok || !b.ok) return [];
   const diff = diffPackages(a.pkg, b.pkg);
   return slidesTouched(b.pkg, diff.ok ? diff.parts : [...b.pkg.parts.keys()], a.pkg);
@@ -452,11 +495,11 @@ export const keepVersion = Effect.fn(function* (
 ) {
   const { store, folder } = yield* SlidesLibrary;
   const at = folder(deck.id);
-  const now = new Uint8Array(yield* Effect.promise(() => readFile(deckFile(at))));
+  const now = yield* Effect.promise(() => readFile(deckFile(at)));
   const current = (yield* store.get).decks.find((each) => each.id === deck.id) ?? deck;
   const latest = current.versions.at(-1);
   const before = latest
-    ? new Uint8Array(yield* Effect.promise(() => readFile(versionFile(at, latest.n))))
+    ? yield* Effect.promise(() => readFile(versionFile(at, latest.n)))
     : undefined;
   if (latest && version.reuse && before && Buffer.compare(before, now) === 0) return latest;
   const stamp = new Date().toISOString();
@@ -554,7 +597,7 @@ export const addDeck = Effect.fn(function* (
   const at = folder(record.id);
   const first =
     convert.length || deck.empty || deck.titled
-      ? writeKeeping(live.opened, packageForSave(live.store.package))
+      ? writeKeeping(yield* Ref.get(live.saved), packageForSave(live.store.package)).bytes
       : bytes;
   yield* Effect.promise(() => mkdir(at, { recursive: true }));
   yield* serial(
@@ -732,9 +775,10 @@ const loadApplied = Effect.fn(function* (open: Open, deckId: string) {
 
 /** Runs a person's change once across retries (`useLastingCall` sends one again when its
  * answer was lost): a `changeId` already applied, in this run or before a restart, applies
- * nothing and answers as it did, so a retry never sets again what an agent changed since.
- * `run` commits the change and answers why it stopped part way, if it did. Runs in the
- * library's lane. */
+ * nothing and answers as it did, so a retry never sets again what an agent changed since. The
+ * answer's `epoch` and `revision` are where the deck is now, which has the change: the store
+ * that took it may be gone. `run` commits the change and answers why it stopped part way, if
+ * it did. Runs in the library's lane. */
 export const commitOnce = Effect.fn(function* <E, R>(
   open: Open,
   deck: DeckRecord,
@@ -744,8 +788,9 @@ export const commitOnce = Effect.fn(function* <E, R>(
   const { folder } = yield* SlidesLibrary;
   const history = yield* loadApplied(open, deck.id);
   const previous = history.find((each) => each.changeId === changeId);
-  if (previous) return previous;
   const live = yield* liveOf(open, deck);
+  const { epoch } = live;
+  if (previous) return { ...previous, epoch, revision: live.store.revision };
   const unkept = yield* run(live);
   const entry: AppliedChange = {
     changeId,
@@ -756,7 +801,7 @@ export const commitOnce = Effect.fn(function* <E, R>(
   const encoded = yield* Schema.encodeEffect(AppliedChangesJson)(next).pipe(Effect.orDie);
   yield* writeWhole(appliedFile(folder(deck.id)), Buffer.from(encoded, "utf8"));
   yield* Ref.update(open.applied, (all) => new Map(all).set(deck.id, next));
-  return entry;
+  return { ...entry, epoch };
 });
 
 /** The path of a deck's `.pptx` (or a kept version's `v<n>.pptx`) inside `dataDir`, so
@@ -818,7 +863,59 @@ export const readDeckMedia = Effect.fn(function* (ref: string, name: string, off
   return read;
 });
 
-/** A lightweight SVG preview of one slide (the named slide, or the first) for gluons and cards. */
+/** A deck's cover as last drawn, beside the deck. */
+const coverFile = (folder: string) => join(folder, "cover.json");
+const KeptCoverJson = Schema.fromJsonString(
+  Schema.Struct({ stamp: Schema.String, preview: SlidePreview }),
+);
+
+/** What a cover is drawn from: the deck's file, by its own number, time and size (each save is a
+ * new file, so two of one size within a clock's tick differ), and this build of Slides, by its
+ * folder, which Matter names by the hash of all it holds (a version number can outlive a change
+ * of how slides are painted). */
+const coverStamp = Effect.fn(function* (deck: string) {
+  const { files, folder } = yield* SlidesLibrary;
+  const { ino, mtimeNs, size } = yield* Effect.tryPromise(() =>
+    stat(deckFile(folder(deck)), { bigint: true }),
+  );
+  return `${ino}:${mtimeNs}:${size}:${files.href}`;
+});
+
+/** The cover kept for `deck`, if it is still that deck's; one that doesn't read is drawn again. */
+const keptCover = Effect.fn(
+  function* (deck: DeckRecord) {
+    const { folder } = yield* SlidesLibrary;
+    const raw = yield* Effect.tryPromise(() => readFile(coverFile(folder(deck.id)), "utf8"));
+    const { stamp, preview } = yield* Schema.decodeUnknownEffect(KeptCoverJson)(raw);
+    return stamp === (yield* coverStamp(deck.id)) ? { ...preview, name: deck.name } : undefined;
+  },
+  Effect.orElseSucceed(() => undefined),
+);
+
+/** Draws `deck`'s cover and keeps it, but for one whose pictures are files, which opening the
+ * deck removes, or one of an open deck whose last change didn't reach its file. In the lane. */
+const drawCover = Effect.fn(function* <E, R>(
+  open: Open,
+  deck: string,
+  draw: Effect.Effect<SlidePreview, E, R>,
+) {
+  const { folder } = yield* SlidesLibrary;
+  const stamp = yield* Effect.orDie(coverStamp(deck));
+  const preview = yield* draw;
+  const live = (yield* Ref.get(open.decks)).get(deck);
+  const unwritten =
+    live &&
+    live.store.revision !== (yield* SubscriptionRef.get(yield* feedOf(open, deck))).revision;
+  if (preview.pictures.length > 0 || unwritten) return preview;
+  yield* Schema.encodeEffect(KeptCoverJson)({ stamp, preview }).pipe(
+    Effect.flatMap((json) => writeWhole(coverFile(folder(deck)), Buffer.from(json, "utf8"))),
+    Effect.catchCause((cause) => Effect.logWarning("A deck's cover wasn't kept", cause)),
+  );
+  return preview;
+});
+
+/** A lightweight SVG preview of one slide (the named slide, or the first, the deck's cover) for
+ * gluons and cards. */
 export const previewOf = Effect.fn(function* (
   open: Open,
   ref: string,
@@ -826,50 +923,59 @@ export const previewOf = Effect.fn(function* (
 ): Effect.fn.Return<SlidePreview, DeckNotFound | SlideNotFound, SlidesLibrary> {
   const { serial, measurer, folder } = yield* SlidesLibrary;
   const deck = yield* find(ref);
-  return yield* serial(
-    Effect.gen(function* () {
-      const live = yield* liveOf(open, deck);
-      const info = presentationInfo(live.store.package);
-      const slideCount = info.slides.length;
-      if (slideCount === 0) {
-        if (slideId !== undefined) return yield* new SlideNotFound({ slide: slideId });
-        return {
-          deck: deck.id,
-          name: deck.name,
-          slideCount: 0,
-          fonts: [],
-          pictures: [],
-          width: PREVIEW_WIDTH,
-          height: Math.round((PREVIEW_WIDTH * 9) / 16),
-        };
-      }
-      const index =
-        slideId === undefined ? 0 : info.slides.findIndex((slide) => slide.sldId === slideId);
-      if (index < 0) return yield* new SlideNotFound({ slide: slideId ?? "" });
-      const target = info.slides[index];
-      const painted = slideSvg(
-        live.store.package,
-        index,
-        yield* measurer,
-        mediaFolder(folder(deck.id)),
-        PREVIEW_WIDTH,
-      );
-      if (!painted || !target) return yield* new SlideNotFound({ slide: slideId ?? "" });
-      yield* keepPictures(painted.files);
+  const isCover = slideId === undefined;
+  const draw = Effect.gen(function* () {
+    // A deck opened for its cover alone would stay in memory for the run.
+    const live = isCover ? (yield* Ref.get(open.decks)).get(deck.id) : yield* liveOf(open, deck);
+    const file = Effect.promise(() => readFile(deckFile(folder(deck.id))));
+    const { package: pkg } =
+      live?.store ?? (yield* Effect.flatMap(file, (bytes) => storeOf(new Uint8Array(bytes))));
+    const info = presentationInfo(pkg);
+    const slideCount = info.slides.length;
+    if (slideCount === 0) {
+      if (slideId !== undefined) return yield* new SlideNotFound({ slide: slideId });
       return {
         deck: deck.id,
         name: deck.name,
-        slideCount,
-        slideId: target.sldId,
-        slideNumber: index + 1,
-        svg: painted.svg,
-        fonts: painted.fonts,
-        pictures: painted.pictures,
-        width: painted.width,
-        height: painted.height,
+        slideCount: 0,
+        fonts: [],
+        pictures: [],
+        width: PREVIEW_WIDTH,
+        height: Math.round((PREVIEW_WIDTH * 9) / 16),
       };
-    }),
-  );
+    }
+    const index = isCover ? 0 : info.slides.findIndex((slide) => slide.sldId === slideId);
+    if (index < 0) return yield* new SlideNotFound({ slide: slideId ?? "" });
+    const target = info.slides[index];
+    const painted = slideSvg(
+      pkg,
+      index,
+      yield* measurer,
+      mediaFolder(folder(deck.id)),
+      PREVIEW_WIDTH,
+    );
+    if (!painted || !target) return yield* new SlideNotFound({ slide: slideId ?? "" });
+    // Opening the deck later would remove the pictures written here.
+    if (painted.files.length > 0) yield* liveOf(open, deck);
+    yield* keepPictures(painted.files);
+    return {
+      deck: deck.id,
+      name: deck.name,
+      slideCount,
+      slideId: target.sldId,
+      slideNumber: index + 1,
+      svg: painted.svg,
+      fonts: painted.fonts,
+      pictures: painted.pictures,
+      width: painted.width,
+      height: painted.height,
+    };
+  });
+  const kept = isCover ? yield* keptCover(deck) : undefined;
+  if (kept) return kept;
+  // A deck deleted while this waited for the lane is found no more.
+  const drawn = isCover ? drawCover(open, deck.id, draw) : draw;
+  return yield* serial(Effect.andThen(find(deck.id), drawn));
 });
 
 /** The name a file gives a deck: its own name, without the extension. */
