@@ -10,7 +10,7 @@ import { unzipSync, zipSync } from "fflate";
 import { PNG } from "pngjs";
 import { readPptx } from "../engine/core/src/store/index.ts";
 import { Decks, Tools } from "../src/service.js";
-import { fixture, layoutId, quarkFolder, scratch, slides } from "./support.js";
+import { edit, fill, fixture, layoutId, quarkFolder, scratch, slides } from "./support.js";
 
 it.effect(
   "window file doors import, export, and expose dataDir paths for openPath/fileUrl across devices",
@@ -79,6 +79,70 @@ it.effect(
       for (const made of [blank, templated]) {
         const { slides: each } = yield* quark.agent.call(Tools.outline, { deck: made.id });
         expect(each).toHaveLength(1);
+      }
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "a deck's cover is kept beside it, and drawn again once the deck, Slides or the kept file isn't what it was",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* slides();
+      const { id: deck } = yield* quark.call(Decks.createDeck, { name: "Launch" });
+      const [slide] = (yield* quark.agent.call(Tools.outline, { deck })).slides;
+      if (!slide) throw new Error("Expected a slide");
+      yield* fill(quark, deck, slide.id, "Drawn");
+      const drawn = yield* quark.call(Decks.preview, { deck });
+      expect(drawn.svg).toContain(">Drawn<");
+
+      // A word only the kept file has shows where an answer came from.
+      const file = join(quark.dataDir, "decks", deck, "cover.json");
+      const kept = yield* Effect.promise(() => readFile(file, "utf8"));
+      const marked = kept.replace(">Drawn<", ">Kept<");
+      const keep = (text: string) => Effect.promise(() => writeFile(file, text));
+      yield* keep(marked);
+      yield* quark.restart;
+      yield* quark.call(Decks.rename, { deck, name: "Renamed" });
+      const answered = yield* quark.call(Decks.preview, { deck });
+      expect(answered.svg).toContain(">Kept<");
+      expect(answered.name).toBe("Renamed");
+      const named = yield* quark.call(Decks.preview, { deck, slide: slide.id });
+      expect(named.svg).toBe(drawn.svg);
+
+      // Half a file, no file's shape, and one another build of Slides drew.
+      for (const text of [
+        marked.slice(0, marked.length / 2),
+        "{}",
+        marked.replace(/packages\/\w+/, "packages/another"),
+      ]) {
+        expect(text).not.toBe(marked);
+        yield* keep(text);
+        expect((yield* quark.call(Decks.preview, { deck })).svg).toBe(drawn.svg);
+        expect(yield* Effect.promise(() => readFile(file, "utf8"))).toContain(">Drawn<");
+      }
+
+      yield* fill(quark, deck, slide.id, "Edited");
+      expect((yield* quark.call(Decks.preview, { deck })).svg).toContain(">Edited<");
+      expect(yield* Effect.promise(() => readFile(file, "utf8"))).toContain(">Edited<");
+
+      // Pictures past what a cover carries inline are files opening the deck removes.
+      const folder = yield* scratch;
+      const photos = [1, 2].map((n) => join(folder, `${n}.png`));
+      for (const photo of photos) yield* Effect.promise(() => writeFile(photo, noisePng(600)));
+      yield* edit(quark, deck, [
+        { op: "getSlide", key: { id: slide.id } },
+        ...photos.map((path) => ({
+          op: "addShape",
+          container: { result: 0 },
+          shape: { kind: "picture", path },
+        })),
+      ]);
+      for (let run = 0; run < 2; run++) {
+        const { pictures } = yield* quark.call(Decks.preview, { deck });
+        expect(pictures).toHaveLength(1);
+        for (const { path } of pictures) yield* Effect.promise(() => readFile(path));
+        yield* quark.restart;
       }
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
