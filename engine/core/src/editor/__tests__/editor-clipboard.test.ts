@@ -1,9 +1,9 @@
-// Clipboard events in the editor's chrome around the slide: the slide list and toolbar take
-// them; fields, dialogs, menus, the slide itself, and other editors keep them.
+// A paste in the slide list goes on the slide it is beside, and the focus with it; the rest
+// around the slide, another window's list, and Copy and Cut are left to the browser.
 
-import { afterAll, describe, expect, test } from 'vitest';
+import { afterAll, expect, test } from 'vitest';
 import { GlobalWindow } from 'happy-dom';
-import { bindEditorClipboard, isEditorChromeEvent } from '../editor-clipboard.ts';
+import { bindEditorClipboard } from '../editor-clipboard.ts';
 
 const win = new GlobalWindow();
 const doc = win.document as unknown as Document;
@@ -14,50 +14,41 @@ afterAll(() => {
   win.happyDOM.close();
 });
 
-describe('clipboard events in the editor chrome', () => {
+test('a paste in the slide list goes on the slide, with the focus, and nothing else does', () => {
   doc.body.innerHTML = `
-    <div class="pptx-editor" id="one">
-      <div class="pptx-rail"><div id="thumb" tabindex="0"></div></div>
+    <div class="slides-workspace">
+      <ol class="slides-list"><li><button id="slide"></button></li></ol>
       <button id="tool"></button>
-      <input id="field">
-      <div role="dialog"><button id="in-dialog"></button></div>
-      <div role="menu"><div id="in-menu" role="menuitem"></div></div>
-      <div id="surface"><div id="on-slide"></div></div>
-      <div class="pptx-editor" id="nested"><button id="nested-tool"></button></div>
+      <p id="comment"></p>
+      <div id="surface" tabindex="-1"></div>
     </div>
-    <button id="outside"></button>`;
+    <div class="slides-workspace"><ol class="slides-list"><button id="other"></button></ol></div>`;
   const surface = doc.getElementById('surface') as HTMLElement;
-  const at = (id: string) => isEditorChromeEvent(surface, doc.getElementById(id));
+  const fire = (id: string, type = 'paste') => {
+    const at = doc.getElementById(id) as HTMLElement;
+    at.focus();
+    const e = new win.Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'clipboardData', { value: {} });
+    at.dispatchEvent(e as unknown as Event);
+    return [e.defaultPrevented, doc.activeElement?.id];
+  };
+  let takes = true;
+  let pastes = 0;
+  const unbind = bindEditorClipboard(surface, { paste: () => ((pastes += 1), takes) });
 
-  test('the slide list and the toolbar are the editor chrome', () => {
-    expect(at('thumb')).toBe(true);
-    expect(at('tool')).toBe(true);
-  });
-
-  test('fields, dialogs, menus, the slide, other editors, and the page are not', () => {
-    for (const id of ['field', 'in-dialog', 'in-menu', 'on-slide', 'nested-tool', 'outside'])
-      expect(at(id)).toBe(false);
-    expect(isEditorChromeEvent(surface, null)).toBe(false);
-  });
-
-  test('a paste in the slide list tells the host it comes from there', () => {
-    const calls: [string, boolean | undefined][] = [];
-    const unbind = bindEditorClipboard(surface, {
-      copy: () => false,
-      paste: (_data, slideList) => (calls.push(['paste', slideList]), true),
-    });
-    const fire = (id: string) => {
-      const e = new win.Event('paste', { bubbles: true, cancelable: true });
-      Object.defineProperty(e, 'clipboardData', { value: {} });
-      doc.getElementById(id)!.dispatchEvent(e as unknown as Event);
-    };
-    fire('thumb');
-    fire('tool');
-    unbind();
-    fire('thumb');
-    expect(calls).toEqual([
-      ['paste', true],
-      ['paste', false],
-    ]);
-  });
+  expect(fire('slide')).toEqual([true, 'surface']);
+  expect(pastes).toBe(1);
+  // Left alone: what isn't the list beside this slide, and Copy and Cut in it.
+  expect(fire('tool')).toEqual([false, 'tool']);
+  expect(fire('other')).toEqual([false, 'other']);
+  fire('comment');
+  expect(fire('slide', 'copy')).toEqual([false, 'slide']);
+  expect(fire('slide', 'cut')).toEqual([false, 'slide']);
+  expect(pastes).toBe(1);
+  // Nothing in the clipboard for a slide: the focus stays.
+  takes = false;
+  expect(fire('slide')).toEqual([false, 'slide']);
+  unbind();
+  fire('slide');
+  expect(pastes).toBe(2);
 });

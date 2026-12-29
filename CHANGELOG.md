@@ -28,6 +28,7 @@
 - Undo brings back a slide with a threaded comment or an embedded control, which was lost before, and puts a section's first slide back in its own section.
 - A slide with a picture you just pasted or replaced can be deleted at once, and Undo of duplicating it works. Both could be refused as someone else's change.
 - A chart, SmartArt, an embedded file or a link you paste is saved whole, with a chart's workbook, and a duplicated chart is one of its own. Pasted ones were lost from the saved deck, though the window still showed them.
+- Paste works right after a click on another slide in the slide list: what you copied or cut goes on that slide. It did nothing until you clicked the slide itself.
 
 ## 0.1.0
 
