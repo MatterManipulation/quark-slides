@@ -4,10 +4,15 @@
 import { crc32 } from "node:zlib";
 import { packedEntries, type ZipContent } from "@eigenpal/ooxml-core";
 import { strFromU8, unzipSync } from "fflate";
-import { normalizePartName, type PptxPackage, writePptx } from "../engine/core/src/store/index.ts";
+import {
+  normalizePartName,
+  type PackagePart,
+  type PptxPackage,
+  writePptx,
+} from "../engine/core/src/store/index.ts";
 
-/** A package as it was read, with each part's entry in its file. The package is persistent: a
- * part no change touched is the same object in every later package. */
+/** A package as it was read or last saved, with each part's entry in that file. The package is
+ * persistent: a part no change touched is the same object in every later package. */
 export interface Opened {
   readonly pkg: PptxPackage;
   readonly entries: ReadonlyMap<string, ZipContent>;
@@ -35,11 +40,33 @@ export const opened = (pkg: PptxPackage, bytes: Uint8Array): Opened => {
 };
 
 /** `pkg` as `writePptx` writes it, with `from`'s entry for each part that is still the one
- * `from` had: neither serialized nor compressed again. */
-export const writeKeeping = (from: Opened, pkg: PptxPackage): Uint8Array =>
-  writePptx(pkg, (part) =>
-    from.pkg.parts.get(part.partName) === part ? from.entries.get(part.partName) : undefined,
-  );
+ * `from` had: neither serialized nor compressed again. `saved` is what the next save starts from. */
+export const writeKeeping = (
+  from: Opened,
+  pkg: PptxPackage,
+): { readonly bytes: Uint8Array; readonly saved: Opened } => {
+  // The parts as written, which aren't all `pkg`'s: a picture no slide shows is left out, with
+  // its relationship and content type, and `pkg` keeps them for when it comes back.
+  const parts = new Map<string, PackagePart>();
+  const bytes = writePptx(pkg, (part) => {
+    parts.set(part.partName, part);
+    return from.pkg.parts.get(part.partName) === part ? from.entries.get(part.partName) : undefined;
+  });
+  const entries = new Map<string, ZipContent>();
+  for (const [entry, packed] of packedEntries(bytes)) {
+    const name = normalizePartName(entry);
+    if (name.ok) entries.set(name.partName, packed);
+  }
+  // A part of `pkg` written otherwise keeps the entry it had, copied so the old file can go.
+  for (const [name, part] of from.pkg.parts) {
+    const had = from.entries.get(name);
+    if (part.kind !== "xml" || !had || parts.get(name) === part || pkg.parts.get(name) !== part)
+      continue;
+    parts.set(name, part);
+    entries.set(name, "compressed" in had ? { ...had, compressed: had.compressed.slice() } : had);
+  }
+  return { bytes, saved: { pkg: { parts }, entries } };
+};
 
 /** Whether `bytes` is a zip whose content types name a template's main part. */
 export const isTemplate = (bytes: Uint8Array): boolean => {

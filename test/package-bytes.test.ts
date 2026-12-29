@@ -1,5 +1,5 @@
-// A deck's file after one change: what the change didn't touch is copied from the opened file,
-// however that file's archive was made, and the deck opens again.
+// A deck's file after one change: what the change didn't touch is copied from the file as
+// opened or last saved, however that file's archive was made, and the deck opens again.
 import { randomFillSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { crc32 } from "node:zlib";
@@ -7,7 +7,13 @@ import { unzipSync, Zip, ZipDeflate, zipSync } from "fflate";
 import { expect, it } from "vitest";
 import { openStore } from "../engine/core/src/automation/commands/open-store.ts";
 import { packageForSave } from "../engine/core/src/automation/commands/save-repair.ts";
-import { type Element, presentationInfo, readPptx } from "../engine/core/src/store/index.ts";
+import {
+  type Element,
+  presentationInfo,
+  readPptx,
+  shapeTreeOf,
+  specOf,
+} from "../engine/core/src/store/index.ts";
 import { opened, writeKeeping } from "../src/package-bytes.js";
 import { fixture } from "./support.js";
 
@@ -33,8 +39,40 @@ const moved = (bytes: Uint8Array) => {
   store.transact([
     { op: "setAttribute", part, node, name: { ns: "", local: "x" }, value: "700001" },
   ]);
-  return writeKeeping(from, packageForSave(store.package));
+  return writeKeeping(from, packageForSave(store.package)).bytes;
 };
+
+// A save leaves out a picture no slide shows, and its relationship; the store keeps both.
+it("a picture deleted, saved and brought back is in the next save", () => {
+  const read = readPptx(deck);
+  if (!read.ok) throw new Error(`The deck didn't open: ${read.error.reason}`);
+  const store = openStore(read.pkg);
+  const part = `/${slide}`;
+  const tree = shapeTreeOf(store.package, part);
+  if (!tree) throw new Error("The first slide has things");
+  const pictures = tree.children.flatMap((each, index) =>
+    each.type === "element" && each.kind === "pic" ? [{ each, index }] : [],
+  );
+  store.transact(pictures.map(({ each }) => ({ op: "removeNode", part, node: each.id })));
+  const without = writeKeeping(opened(read.pkg, deck), packageForSave(store.package));
+  expect(unzipSync(without.bytes)[picture]).toBeUndefined();
+
+  store.transact(
+    pictures.map(({ each, index }) => ({
+      op: "insertNode",
+      part,
+      parent: tree.id,
+      index,
+      spec: specOf(each),
+    })),
+  );
+  const back = unzipSync(writeKeeping(without.saved, packageForSave(store.package)).bytes);
+  const before = unzipSync(deck);
+  expect(Object.keys(back).sort()).toEqual(Object.keys(before).sort());
+  expect(
+    Object.keys(back).filter((name) => Buffer.compare(back[name], before[name]) !== 0),
+  ).toEqual([slide]);
+});
 
 /** The central directory's records: each entry's name, where its record starts, its checksum. */
 const records = (zip: Uint8Array) => {
