@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A phone held sideways, or any short window, gives the slide all the height: the slides are a narrow rail beside it, the deck's row is one line with the zoom and the speaker notes, and notes, comments and versions open beside the slide. The slide is always fitted whole, however little room it has, and so is a slide show's and the presenter view's.
+- An agent's save that answers many comments is quick in a large library too: the library is written once for all of them. Deleting a deck no longer sends every deck and comment again to each open window.
 
 ## 0.1.0
 

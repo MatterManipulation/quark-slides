@@ -151,6 +151,65 @@ it.effect(
 );
 
 it.effect(
+  "one save answers many of its deck's comments, and a deleted deck takes only its own comments",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* withAnswer("confirmed");
+      const { deck, layouts } = yield* quark.agent.call(Tools.create, { name: "Plan" });
+      yield* edit(quark, deck, [{ op: "addSlide", layoutId: layoutId(layouts, "Title Only") }]);
+      const { deck: other } = yield* quark.agent.call(Tools.duplicate, { deck, name: "Other" });
+      const [slide] = (yield* quark.agent.call(Tools.outline, { deck })).slides;
+      if (!slide) throw new Error("Expected a slide");
+      const comment = (on: string, body: string) =>
+        Effect.map(
+          quark.agent.call(Tools.comment, { deck: on, slide: slide.id, body }),
+          (made) => made.comment,
+        );
+      // The two decks' comments lie between each other in the library.
+      const twice = yield* comment(deck, "Shorter.");
+      const elsewhere = yield* comment(other, "Not this deck's.");
+      const open = yield* comment(deck, "Which year?");
+      const wordless = yield* comment(deck, "Typo.");
+      const alsoElsewhere = yield* comment(other, "Nor this.");
+
+      const saved = yield* quark.agent.call(Tools.saveVersion, {
+        deck,
+        note: "Answered",
+        replies: [
+          { comment: twice, body: "Cut to four words." },
+          { comment: elsewhere, body: "Wrong deck." },
+          { comment: open, body: "2025 or 2026?", resolve: false },
+          { comment: "nobody", body: "Hello?" },
+          { comment: wordless },
+          { comment: twice, body: "And the subtitle." },
+        ],
+      });
+      expect(saved.resolved).toEqual([twice, wordless, twice]);
+      expect(saved.skipped).toEqual([elsewhere, "nobody"]);
+      const answered = Effect.map(quark.read(Decks.state), ({ comments }) =>
+        comments.map(({ id, status, replies }) => [id, status, replies.map(({ body }) => body)]),
+      );
+      const own = [
+        [twice, "resolved", ["Cut to four words.", "And the subtitle."]],
+        [open, "open", ["2025 or 2026?"]],
+        [wordless, "resolved", []],
+      ];
+      expect(yield* answered).toEqual([
+        own[0],
+        [elsewhere, "open", []],
+        own[1],
+        own[2],
+        [alsoElsewhere, "open", []],
+      ]);
+
+      yield* quark.agent.call(Tools.remove, { deck: other });
+      expect(yield* answered).toEqual(own);
+      expect((yield* quark.read(Decks.state)).decks.map(({ id }) => id)).toEqual([deck]);
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
   "remove keeps the deck when the person declines",
   () =>
     Effect.gen(function* () {

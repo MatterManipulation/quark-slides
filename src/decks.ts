@@ -688,8 +688,13 @@ export const deleteDeck = Effect.fn(function* (open: Open, ref: string) {
     Effect.gen(function* () {
       const deck = yield* find(ref);
       yield* store.change((draft) => {
-        draft.decks = draft.decks.filter((each) => each.id !== deck.id);
-        draft.comments = draft.comments.filter((each) => each.deck !== deck.id);
+        // Taken out in place: a new list would send every window the whole library.
+        draft.decks.splice(
+          draft.decks.findIndex((each) => each.id === deck.id),
+          1,
+        );
+        for (let at = draft.comments.length - 1; at >= 0; at--)
+          if (draft.comments[at]?.deck === deck.id) draft.comments.splice(at, 1);
       });
       yield* Ref.update(open.decks, (all) => {
         const left = new Map(all);
