@@ -63,6 +63,9 @@ import {
 
 /** How long a call that reads or writes a whole deck may take. */
 const DECK_WORK = "2 minutes";
+/** The most edits one gesture sends. The time and memory to apply them grow with the square of
+ * how many: moving 1,000 things takes a second, moving 3,000 a quarter of a minute. */
+const GESTURE_MOST = 1000;
 
 const path = Schema.String.check(Schema.isMinCodePoints(1));
 const deckId = { deck: Schema.String };
@@ -100,7 +103,10 @@ export const Decks = defineService("decks", {
     input: {
       ...deckId,
       changeId: Schema.String.check(Schema.isMinCodePoints(1), Schema.isMaxCodePoints(128)),
-      edits: Schema.Array(PersonEdit).check(Schema.isMinLength(1), Schema.isMaxLength(500)),
+      edits: Schema.Array(PersonEdit).check(
+        Schema.isMinLength(1),
+        Schema.isMaxLength(GESTURE_MOST),
+      ),
     },
     output: Schema.Struct({ epoch: Schema.String, revision: Schema.Int }),
     errors: [DeckNotFound, EditUnkept],

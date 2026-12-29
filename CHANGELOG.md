@@ -21,6 +21,7 @@
 - Typing goes on in every deck while an agent exports a deck's slides as pictures; it could wait more than a second. Deleting the deck meanwhile no longer spoils the pictures.
 - Deleting slides from a long deck, and undoing it, no longer makes everyone wait: ten slides of a 150-slide template deck go several times faster, and Undo keeps far less in memory.
 - Undo of a deleted slide brings it back as it was: it no longer gains empty boxes or loses its links to other slides, and Redo takes it away again, where it said someone else had changed it.
+- Moving, pasting or deleting up to 1,000 things at once is saved, and so is its Undo. More than 500 was refused, and Try saving again sent the same again.
 
 ## 0.1.0
 
