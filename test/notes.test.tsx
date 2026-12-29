@@ -331,6 +331,19 @@ it("keeps saved notes in the field until the window has the change that holds th
   replica.follow("e1", backend.revision, changes);
   await draw();
   expect(field().value).toBe("Old");
+
+  // The change and an agent's after it come before the answer: the field shows the deck's as
+  // the answer comes, with nothing else to draw it again.
+  await type("Third");
+  await leaves();
+  notes("Third");
+  const value = { epoch: "e1", revision: backend.revision };
+  notes("The agent's");
+  replica.follow("e1", backend.revision, changes);
+  await draw();
+  expect(field().value).toBe("Third");
+  await act(async () => asked.at(-1)?.answer({ outcome: "answered", ok: true, value }));
+  expect(field().value).toBe("The agent's");
   off();
   await act(async () => root.unmount());
 });

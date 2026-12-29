@@ -62,11 +62,12 @@ export class OpenDeck {
       this.editor.finishOpening();
     };
     // A batch the deck refused: what it would have changed is taken back from the deck, at once
-    // or, while the deck here lacks edits the backend took, as it follows those.
+    // or, while the deck here lacks edits the backend took, as it follows those. One it took
+    // can have gone over a newer change followed meanwhile, which shows now.
     this.#offAnswers = outbox.answered((on, deck, _batch, ok, at) => {
       if (on !== this.on || deck !== this.deck) return;
       this.replica.accept(at);
-      if (!ok && this.replica.caughtUp()) this.replica.rebase([]);
+      if (this.replica.caughtUp() && (!ok || this.replica.astray)) this.replica.rebase([]);
     });
   }
 

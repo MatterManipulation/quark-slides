@@ -150,6 +150,10 @@ export class DeckReplica implements EditorCollaborationSession {
   caughtUp(at: DeckAt = this) {
     return reaches(at, this.#accepted);
   }
+  /** Whether the editor may have other than `confirmed` with no edit on its way to say why. */
+  get astray() {
+    return this.#dirty.size > 0 && this.#outlet.pending().length === 0;
+  }
   /** What Undo or Redo last couldn't do, until the next step or the person puts it away. */
   get said() {
     return this.#said;
@@ -328,6 +332,7 @@ export class DeckReplica implements EditorCollaborationSession {
     if (!port) return;
     const made = thingOps(port.package(), edits);
     if ("unkept" in made) return;
+    for (const op of made.ops) this.#dirty.add(op.part);
     this.#apply(port, made.ops);
   }
 

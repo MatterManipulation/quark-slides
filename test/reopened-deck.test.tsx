@@ -24,6 +24,7 @@ import { type ThingEdit, thingOps } from "../src/person-edits.js";
 import { Decks } from "../src/service.js";
 import type { OpenDeck } from "../ui/open-deck.js";
 import { outbox } from "../ui/outbox.js";
+import { DeckReplica } from "../ui/replica.js";
 import { type DeckOpening, useOpenDeck } from "../ui/use-deck.js";
 import { views } from "../ui/views.js";
 
@@ -34,6 +35,7 @@ beforeEach(() => outbox.reset());
 afterEach(() => {
   outbox.reset();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const IN = 914_400;
@@ -76,6 +78,7 @@ function backendOver(first: Uint8Array) {
   let stop = () => {};
   /** Holds the next edit's answer once it ran, then loses it. */
   let losing: Promise<void> | undefined;
+  let answering = Promise.resolve();
   let garbled = false;
   let quiet = false;
   let arriving = Promise.resolve();
@@ -117,7 +120,9 @@ function backendOver(first: Uint8Array) {
       const message = "It may have run.";
       throw testFailure({ code: "UNEXPECTED", message, detail: { mayHaveRun: true } });
     }
-    return at();
+    const took = at();
+    await answering;
+    return took;
   });
   vi.stubGlobal("fetch", async (url: string) => {
     if (url.includes("/media")) await arriving;
@@ -159,6 +164,14 @@ function backendOver(first: Uint8Array) {
       const done = store.transact([{ op: "addPart", part, base64: "AAEC" }], { label: "agent" });
       if (!done.ok) throw new Error(`the agent's picture: ${JSON.stringify(done.rejection)}`);
       tell();
+    },
+    /** Each edit runs and is told in the feed; its answer waits. */
+    holdsAnswers() {
+      let answer = () => {};
+      answering = new Promise((resolve) => {
+        answer = resolve;
+      });
+      return answer;
     },
     garbleNextFile: () => {
       garbled = true;
@@ -477,6 +490,69 @@ it("takes a refused edit back after an agent's change was followed meanwhile", a
   await settle();
   expect(outbox.lane("Here", "d1").refused).toBeDefined();
   expect(written(window.open().replica.shown)).toEqual(written(backend.pkg()));
+  await window.leaves();
+});
+
+it("shows an agent's newer text once the person's older edit of the box is answered", async () => {
+  const backend = backendOver(twoSlides());
+  const window = await windowOn(backend);
+  const { editor, replica } = window.open();
+  const answers = backend.holdsAnswers();
+  await window.types("!");
+  await settle();
+  await act(async () => backend.agentWrites(1, "3", "Two, says the agent"));
+  await settle();
+  expect(said(replica.shown, 1, "3")).toBe("Two! body");
+  const caret = editor.snapshot().selection;
+  await act(async () => answers());
+  await settle();
+  expect(said(replica.shown, 1, "3")).toBe("Two, says the agent");
+  expect(editor.snapshot().selection).toEqual(caret);
+
+  // The next key is typed on the agent's text.
+  await window.types("?");
+  await settle();
+  expect(said(backend.pkg(), 1, "3")).toBe("Two,? says the agent");
+  await window.leaves();
+});
+
+it("takes the editor's parts again once for each key, whichever of answer and feed comes first", async () => {
+  const backend = backendOver(twoSlides());
+  const window = await windowOn(backend);
+  const rebases = vi.spyOn(DeckReplica.prototype, "rebase");
+  const KEYS = "abcdefghij";
+  const typed = async (key: string, answerFirst: boolean) => {
+    const hears = answerFirst ? backend.holdsFeed() : () => {};
+    await window.types(key);
+    await settle();
+    await act(async () => hears());
+    await settle();
+  };
+  for (const key of KEYS) await typed(key, false);
+  const feedFirst = rebases.mock.calls.length;
+  for (const key of KEYS) await typed(key, true);
+  const answerFirst = rebases.mock.calls.length - feedFirst;
+  await window.types(KEYS);
+  await settle();
+  const fast = rebases.mock.calls.length - feedFirst - answerFirst;
+  expect({ feedFirst, answerFirst }).toEqual({ feedFirst: KEYS.length, answerFirst: KEYS.length });
+  expect(fast).toBeLessThan(KEYS.length);
+  expect(written(window.open().replica.shown)).toEqual(written(backend.pkg()));
+  await window.leaves();
+});
+
+it("takes a refused Undo back", async () => {
+  const backend = backendOver(twoSlides());
+  const window = await windowOn(backend);
+  await window.types("!");
+  await settle();
+  backend.port.fail(Decks.edit, new EditUnkept({ why: "changed", epoch: "e1", revision: 1 }));
+  await act(async () => {
+    expect(window.open().editor.exec({ type: "undo" })).toMatchObject({ ok: true });
+  });
+  await settle();
+  expect(outbox.lane("Here", "d1").refused).toBeDefined();
+  expect(said(window.open().replica.shown, 1, "3")).toBe("Two! body");
   await window.leaves();
 });
 
