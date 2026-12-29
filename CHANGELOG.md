@@ -12,6 +12,7 @@
 - In a long session, a deck no longer goes back to “Opening…” now and then as you work: your place in the text, what you selected, the slide you're on and your Undo stay.
 - Moving through a long deck is quick: showing another slide no longer lays out every picture in the slide list again, which took about half a second a slide in a deck of 100.
 - A conversation with many slide cards stays quick while an agent edits: a card draws its slide again only while it is scrolled into view and only when its slide changed, and one that couldn't be drawn tries again instead of staying on "Drawing slide…".
+- Commenting on a changed deck, handing it to an agent, exporting it and saving a version take far less time on a long deck, and hold up your other decks less. Restoring a version takes less time too.
 
 ## 0.1.0
 
