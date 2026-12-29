@@ -33,6 +33,7 @@ import {
   isLineItem,
   lineEnds,
 } from '../automation/commands/placement.ts';
+import { bindEditorClipboard } from './editor-clipboard.ts';
 import { bindSurfaceInput, type SurfaceInputHost } from './surface-input.ts';
 import { CompositionLayer, placeInput, type CompositionLayerHost } from './surface-composition.ts';
 import { bindPresses, menuCaret, selectForContextMenu } from './surface-context-menu.ts';
@@ -144,6 +145,7 @@ export class SlideSurface {
   readonly #placeholderChrome: PlaceholderChrome;
   readonly #commentMarkers: CommentMarkers;
   readonly #inputBinding: ReturnType<typeof bindSurfaceInput>;
+  readonly #unbindList: () => void;
   /** The text an IME composes, laid out in the slide (`composition-preview.ts`). */
   readonly #composition: CompositionLayer;
   #zoomAnchor: { x: number; y: number } | null = null;
@@ -239,6 +241,7 @@ export class SlideSurface {
       if (paint && (preview || this.#composition.painted)) this.render();
       return shown;
     });
+    this.#unbindList = bindEditorClipboard(this.root, editor, () => this.focus());
     this.root.tabIndex = 0;
     this.root.setAttribute('role', 'group');
     // Pinch (ctrl + wheel on trackpads) and Ctrl/Cmd + wheel zoom around the pointer.
@@ -262,6 +265,7 @@ export class SlideSurface {
     this.#resize.disconnect();
     this.host.removeEventListener('wheel', this.#onWheel);
     this.#inputBinding.destroy();
+    this.#unbindList();
     this.#paintRest.stop();
     this.#reach.destroy();
     this.root.remove();
