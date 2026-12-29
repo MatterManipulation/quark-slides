@@ -34,7 +34,8 @@ test('a paste in the slide list goes on the slide, with the focus, and nothing e
   };
   let takes = true;
   let pastes = 0;
-  const unbind = bindEditorClipboard(surface, { paste: () => ((pastes += 1), takes) });
+  const host = { paste: () => ((pastes += 1), takes) };
+  const unbind = bindEditorClipboard(surface, host, () => surface.focus());
 
   expect(fire('slide')).toEqual([true, 'surface']);
   expect(pastes).toBe(1);
