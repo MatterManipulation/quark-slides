@@ -51,7 +51,7 @@ const deleted = (pkg: PptxPackage, id: string): Deleted => {
   normalizePresentation(batch);
   const { slides } = presentationInfo(batch.pkg);
   const others = slides.flatMap(({ sldId }, at) => (sldId === id ? [] : [at]));
-  if (others.length > 0) deleteSlidesAt(batch, others.reverse());
+  if (others.length > 0) deleteSlidesAt(batch, others);
   // The parts that leaves, each as it is here: deleting the others drops the links to them.
   // A map of its own, as an edited package reads through the whole deck's.
   const parts = new Map([...pkg.parts].filter(([name]) => batch.pkg.parts.has(name)));

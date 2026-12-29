@@ -17,6 +17,7 @@ import {
   relationshipsOf,
   serializeXmlPart,
 } from "../engine/core/src/store/index.ts";
+import { packageIntegrity } from "../engine/fixtures/package-integrity.ts";
 import { partNow, slideMark, thingsOf } from "../src/person-edits.js";
 import { Decks, Tools } from "../src/service.js";
 import { addSteps, deleteSteps, duplicateSteps } from "../ui/slide-steps.js";
@@ -511,8 +512,17 @@ it.effect(
       const { forward, back } = deleteSteps(before, [slide]);
       const send = (changeId: string, edits: typeof forward) =>
         quark.call(Decks.edit, { deck, changeId, edits });
+      // The fixture's first slide has empty `r:id`s, which go and come back with it.
+      const issues = Effect.sync(() =>
+        packageIntegrity(
+          new Uint8Array(readFileSync(join(quark.dataDir, "decks", deck, "deck.pptx"))),
+        ).issues.map((issue) => issue.replace(/slide\d+\.xml/, "slide")),
+      );
+      const untouched = yield* issues;
       yield* send("gone", forward);
+      expect(yield* issues).toEqual([]);
       yield* send("back", back);
+      expect(yield* issues).toEqual(untouched);
       const after = yield* shown(quark, deck);
       expect(slideMark(after, slide)).toBe(slideMark(before, slide));
       expect(partOf(after, ids[2] ?? "")).toBe(
