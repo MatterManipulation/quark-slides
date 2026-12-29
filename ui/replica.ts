@@ -288,9 +288,11 @@ export class DeckReplica implements EditorCollaborationSession {
       edits = [...(back ? gesture.back : gesture.forward)];
     }
     // A step the deck can't take is refused before it moves: its slide or group is gone. While
-    // an act on slides is on its way, the slide may be coming back, and the backend tells.
+    // a slide is on its way back or being made, the backend tells.
     const things = edits.filter((edit): edit is ThingEdit => edit.kind === "thing");
-    const coming = this.#outlet.pending().some((edit) => edit.kind !== "thing");
+    const coming = this.#outlet
+      .pending()
+      .some(({ kind }) => kind === "restore" || kind === "add" || kind === "duplicate");
     if (!coming && "unkept" in thingOps(now, things)) return this.#refuse();
     from.pop();
     to.push(gesture);
