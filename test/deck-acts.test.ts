@@ -6,7 +6,7 @@ import { runQuark } from "@matter/testing";
 import * as Effect from "effect/Effect";
 import { caller } from "../src/callers.js";
 import { Decks, Tools } from "../src/service.js";
-import { edit, fill, layoutId, quarkFolder } from "./support.js";
+import { edit, fill, fixture, layoutId, quarkFolder } from "./support.js";
 
 const withAnswer = (answer: "confirmed" | "cancelled") =>
   runQuark({ folder: quarkFolder, answer: () => answer });
@@ -146,6 +146,100 @@ it.effect(
       expect(removed).toMatchObject({ deck: copy.deck, name: "Backup" });
       expect(quark.asked.at(-1)?.input.title).toBe("Delete Backup?");
       expect((yield* quark.agent.call(Tools.decks)).decks.map((d) => d.id)).toEqual([made.deck]);
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "the deck list counts a deck's slides right after every way they change",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* withAnswer("confirmed");
+      const count = (id: string) =>
+        Effect.map(
+          quark.agent.call(Tools.decks),
+          ({ decks }) => decks.find((deck) => deck.id === id)?.slides,
+        );
+      const made = yield* quark.agent.call(Tools.create, { name: "Counted" });
+      expect(yield* count(made.deck)).toBe(0);
+      const add = { op: "addSlide", layoutId: layoutId(made.layouts, "Title Only") };
+      yield* edit(quark, made.deck, [add, add]);
+      expect(yield* count(made.deck)).toBe(2);
+      const two = yield* quark.agent.call(Tools.saveVersion, { deck: made.deck, note: "Two" });
+      yield* edit(quark, made.deck, [add]);
+      expect(yield* count(made.deck)).toBe(3);
+      yield* quark.agent.call(Tools.restore, { deck: made.deck, version: two.version });
+      expect(yield* count(made.deck)).toBe(2);
+      const copy = yield* quark.agent.call(Tools.duplicate, { deck: made.deck });
+      expect(yield* count(copy.deck)).toBe(2);
+
+      const path = fixture("sample.pptx");
+      const imported = yield* quark.agent.call(Tools.import, { path });
+      const outline = yield* quark.agent.call(Tools.outline, { deck: imported.deck });
+      expect(outline.slides.length).toBeGreaterThan(0);
+      expect(yield* count(imported.deck)).toBe(outline.slides.length);
+      const branded = yield* quark.agent.call(Tools.create, { name: "Branded", template: path });
+      expect(yield* count(branded.deck)).toBe(0);
+      expect(yield* count((yield* quark.call(Decks.newDeck)).id)).toBe(1);
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "one save answers many of its deck's comments, and a deleted deck takes only its own comments",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* withAnswer("confirmed");
+      const { deck, layouts } = yield* quark.agent.call(Tools.create, { name: "Plan" });
+      yield* edit(quark, deck, [{ op: "addSlide", layoutId: layoutId(layouts, "Title Only") }]);
+      const { deck: other } = yield* quark.agent.call(Tools.duplicate, { deck, name: "Other" });
+      const [slide] = (yield* quark.agent.call(Tools.outline, { deck })).slides;
+      if (!slide) throw new Error("Expected a slide");
+      const comment = (on: string, body: string) =>
+        Effect.map(
+          quark.agent.call(Tools.comment, { deck: on, slide: slide.id, body }),
+          (made) => made.comment,
+        );
+      // The two decks' comments lie between each other in the library.
+      const twice = yield* comment(deck, "Shorter.");
+      const elsewhere = yield* comment(other, "Not this deck's.");
+      const open = yield* comment(deck, "Which year?");
+      const wordless = yield* comment(deck, "Typo.");
+      const alsoElsewhere = yield* comment(other, "Nor this.");
+
+      const saved = yield* quark.agent.call(Tools.saveVersion, {
+        deck,
+        note: "Answered",
+        replies: [
+          { comment: twice, body: "Cut to four words." },
+          { comment: elsewhere, body: "Wrong deck." },
+          { comment: open, body: "2025 or 2026?", resolve: false },
+          { comment: "nobody", body: "Hello?" },
+          { comment: wordless },
+          { comment: twice, body: "And the subtitle." },
+        ],
+      });
+      expect(saved.resolved).toEqual([twice, wordless, twice]);
+      expect(saved.skipped).toEqual([elsewhere, "nobody"]);
+      const answered = Effect.map(quark.read(Decks.state), ({ comments }) =>
+        comments.map(({ id, status, replies }) => [id, status, replies.map(({ body }) => body)]),
+      );
+      const own = [
+        [twice, "resolved", ["Cut to four words.", "And the subtitle."]],
+        [open, "open", ["2025 or 2026?"]],
+        [wordless, "resolved", []],
+      ];
+      expect(yield* answered).toEqual([
+        own[0],
+        [elsewhere, "open", []],
+        own[1],
+        own[2],
+        [alsoElsewhere, "open", []],
+      ]);
+
+      yield* quark.agent.call(Tools.remove, { deck: other });
+      expect(yield* answered).toEqual(own);
+      expect((yield* quark.read(Decks.state)).decks.map(({ id }) => id)).toEqual([deck]);
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );

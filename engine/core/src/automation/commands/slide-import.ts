@@ -23,6 +23,7 @@
 import { resolveSlide, type Xfrm } from '../../cascade/index.ts';
 import {
   attr,
+  canonicalForm,
   child,
   CONTENT_TYPE,
   CONTENT_TYPES_PART,
@@ -44,6 +45,7 @@ import {
   type PptxPackage,
 } from '../../store/index.ts';
 import { toBase64 } from './base64.ts';
+import { listNotesMaster } from './notes-master.ts';
 import { CommandRefusal, type OpBatch } from './op-batch.ts';
 import { partNameKey } from '@eigenpal/ooxml-core';
 import { addRelationship, relativeTarget, xmlAttr, XML_DECL } from './package-edits.ts';
@@ -71,6 +73,13 @@ export interface SlideImport {
   /** The slide index the new slides follow; -1 puts them first. */
   readonly after: number;
   readonly formatting: ImportFormatting;
+  /**
+   * The slides come back to the deck they were deleted from, as they were: each on its own
+   * layout, untouched, while the deck still has it (`ownLayout`), and with its creation id,
+   * while no other slide has that. A link to a slide keeps to the part it names here (source
+   * part to this one).
+   */
+  readonly back?: { readonly links: ReadonlyMap<string, string> };
 }
 
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
@@ -200,7 +209,9 @@ class Importer {
     /** For the destination theme: imported source slide → its destination layout. */
     readonly layouts: ReadonlyMap<string, string> | null,
     /** For the source formatting: the source layouts the imported slides use. */
-    readonly keepLayouts: ReadonlySet<string>
+    readonly keepLayouts: ReadonlySet<string>,
+    /** Source slides that are not imported → the slides here that a link to them names. */
+    readonly links: ReadonlyMap<string, string> = new Map()
   ) {
     for (const name of batch.pkg.parts.keys()) this.#taken.add(partNameKey(name));
     for (const key of batch.reservedPartNames) this.#taken.add(key);
@@ -347,6 +358,8 @@ class Importer {
 
   /** Where a relationship of a copied part points now, or null to drop it. */
   #decide(from: string, role: Role, type: string, target: string | undefined): string | null {
+    const linked = type === REL.slide && target ? this.links.get(target) : undefined;
+    if (linked) return linked;
     // A relationships part is never a relationship target (ECMA-376 Part 2, 6.5.2.1).
     if (!target || RELS_PART.test(target) || !this.source.parts.has(target)) return null;
     if (REFUSED.has(type))
@@ -492,33 +505,11 @@ class Importer {
         spec: specFromXml(`<p:sldMasterId id="${masterId}" r:id="${xmlAttr(rId, 'rId')}"/>`),
       });
     }
-    if (this.#newNotesMaster && this.#notesMaster) this.#registerNotesMaster(presentation);
-  }
-
-  /** `p:notesMasterIdLst` comes right after `p:sldMasterIdLst` (19.2.1.26). */
-  #registerNotesMaster(presentation: string): void {
-    const rId = addRelationship(this.batch, presentation, REL.notesMaster, this.#notesMaster!);
-    const root = xmlPartOf(this.batch.pkg, presentation)!.root;
-    const entry = `<p:notesMasterId r:id="${xmlAttr(rId, 'rId')}"/>`;
-    const list = child(root, 'p:notesMasterIdLst');
-    if (list) {
-      this.batch.insert({
-        op: 'insertNode',
-        part: presentation,
-        parent: list.id,
-        index: 0,
-        spec: specFromXml(entry),
-      });
-      return;
-    }
-    const at = root.children.findIndex((c) => c.type === 'element' && c.local === 'sldMasterIdLst');
-    this.batch.insert({
-      op: 'insertNode',
-      part: presentation,
-      parent: root.id,
-      index: at + 1,
-      spec: specFromXml(`<p:notesMasterIdLst>${entry}</p:notesMasterIdLst>`),
-    });
+    if (this.#newNotesMaster && this.#notesMaster)
+      listNotesMaster(
+        this.batch,
+        addRelationship(this.batch, presentation, REL.notesMaster, this.#notesMaster)
+      );
   }
 }
 
@@ -575,6 +566,38 @@ function destinationLayout(
     if (score > bestScore) [best, bestScore] = [l, score];
   }
   return (best ?? all[0]!).part;
+}
+
+/**
+ * The layout a slide was deleted from, while the deck still has it: the same part name, in any
+ * casing, with the same shapes, or with the same type, name, and master name (it was edited
+ * since). A restored version can have another layout under that part name.
+ */
+function ownLayout(
+  source: PptxPackage,
+  sourceLayouts: readonly DeckLayout[],
+  destination: PptxPackage,
+  all: readonly DeckLayout[],
+  layout: string | undefined
+): string | undefined {
+  const named = (l: DeckLayout): boolean =>
+    layout !== undefined && partNameKey(l.part) === partNameKey(layout);
+  const from = sourceLayouts.find(named);
+  const to = all.find(named);
+  if (!from || !to) return undefined;
+  const name = matchingName(source, from);
+  const sameNames =
+    name !== '' &&
+    name === matchingName(destination, to) &&
+    from.type === to.type &&
+    from.masterName === to.masterName;
+  const shapes = (pkg: PptxPackage, part: string): string => {
+    const tree = shapeTreeOf(pkg, part);
+    return tree ? canonicalForm(tree) : '';
+  };
+  return sameNames || shapes(source, from.part) === shapes(destination, to.part)
+    ? to.part
+    : undefined;
 }
 
 /** Give each placeholder of a copied slide the box it showed in the source as its own. */
@@ -762,16 +785,20 @@ export function importSlides(batch: OpBatch, request: SlideImport): string[] {
   const keepLayouts = new Set<string>();
   const sourceLayouts = keep ? [] : deckLayouts(source);
   const destLayouts = keep ? [] : deckLayouts(batch.pkg);
+  const untouched = new Set<string>();
   for (const ref of refs) {
     if (ref.layoutPart) keepLayouts.add(ref.layoutPart);
+    const own =
+      request.back && ownLayout(source, sourceLayouts, batch.pkg, destLayouts, ref.layoutPart);
+    if (own) untouched.add(ref.partName);
     layouts?.set(
       ref.partName,
-      destinationLayout(source, sourceLayouts, batch.pkg, destLayouts, ref.layoutPart)
+      own ?? destinationLayout(source, sourceLayouts, batch.pkg, destLayouts, ref.layoutPart)
     );
   }
   if (keep && refs.some((r) => !r.layoutPart || roleOf(source, r.layoutPart) !== 'layout'))
     throw new CommandRefusal('errors.malformed', 'import layout');
-  const importer = new Importer(batch, source, layouts, keepLayouts);
+  const importer = new Importer(batch, source, layouts, keepLayouts, request.back?.links);
   for (const ref of refs) importer.addSlide(ref.partName);
   const copies = importer.slides;
   importer.run();
@@ -787,7 +814,11 @@ export function importSlides(batch: OpBatch, request: SlideImport): string[] {
     info.slides.map((s) => s.partName)
   );
   const fresh: PptxOp[] = [];
-  for (const name of names) freshCreationIdAmong(batch, name, used, fresh);
+  for (const name of names) {
+    const own = [...creationIdsOf(batch, [name])];
+    if (request.back && !own.some((id) => used.has(id))) for (const id of own) used.add(id);
+    else freshCreationIdAmong(batch, name, used, fresh);
+  }
   batch.pushAll(fresh);
   const ids = registerImported(batch, names, request.after);
   const firstSlide = info.slides[0]?.sldId;
@@ -800,6 +831,7 @@ export function importSlides(batch: OpBatch, request: SlideImport): string[] {
     }
   if (layouts)
     refs.forEach((ref, i) => {
+      if (untouched.has(ref.partName)) return;
       const at = request.after + 1 + i;
       freezePlaceholders(batch, found(copies, ref.partName), source, request.slides[i] ?? -1);
       applyLayout(batch, at, found(layouts, ref.partName));

@@ -312,6 +312,22 @@ function writeAsSaved(batch: OpBatch, part: string, frameId: string): void {
   if (edited) unmarkStructureEdit(batch, part, frameId);
 }
 
+/** What `framesToSave` found in each tree, so a save reads only new ones: a tree never changes. */
+const framesFound = new WeakMap<Element, ReadonlySet<string>>();
+
+/**
+ * The frames of a part that a save writes as saved: its tables, and a marked frame outside them
+ * (one in `mc:AlternateContent`), which still loses its mark and gets its merge markers repaired.
+ */
+function framesToSave(root: Element): ReadonlySet<string> {
+  let frames = framesFound.get(root);
+  if (!frames) {
+    frames = new Set([...tableFrames(root), ...markedFrames(root)]);
+    framesFound.set(root, frames);
+  }
+  return frames;
+}
+
 /**
  * The package to save: `pkg` itself when every table is valid and unmarked, else a copy with
  * each table repaired and without the structure marks of a collaboration room. A table with a
@@ -322,10 +338,7 @@ export function repairTablesForSave(pkg: PptxPackage): PptxPackage {
   const batch = new OpBatch(pkg);
   for (const part of pkg.parts.values()) {
     if (part.kind !== 'xml') continue;
-    // A marked frame outside the frames a save repairs (one in `mc:AlternateContent`) still
-    // loses its mark, and gets its merge markers repaired.
-    const frames = new Set([...tableFrames(part.xml.root), ...markedFrames(part.xml.root)]);
-    for (const id of frames) writeAsSaved(batch, part.partName, id);
+    for (const id of framesToSave(part.xml.root)) writeAsSaved(batch, part.partName, id);
   }
   return batch.ops.length ? batch.pkg : pkg;
 }

@@ -21,7 +21,8 @@ import {
   type PptxPackage,
 } from '../../store/index.ts';
 import { toBase64 } from '../commands/base64.ts';
-import { REFUSED } from '../commands/slide-import.ts';
+import { OpBatch } from '../commands/op-batch.ts';
+import { importSlides, REFUSED } from '../commands/slide-import.ts';
 import { P15, treeOf } from '../commands/slide-structure.ts';
 import {
   createServerAutomationHost,
@@ -517,6 +518,30 @@ describe('insertSlides: use destination theme', () => {
     const pkg = expectWhole(save(host));
     expect(masterCount(pkg)).toBe(2);
     expect(presentationInfo(pkg).slides[0]!.layoutPart).toBe('/ppt/slideLayouts/slideLayout3.xml');
+  });
+
+  test('a slide back in its deck keeps its box when another layout took its layout part name', () => {
+    const deck = sourceDeck();
+    const kept = readPptx(deck);
+    if (!kept.ok) throw new Error('reads');
+    const layout = presentationInfo(kept.pkg).slides[1]!.layoutPart!.slice(1);
+    /** The own box of Beta's title, back in the deck with its layout part changed so. */
+    const box = (change: (xml: string) => string) => {
+      const now = readPptx(patch(deck, { [layout]: change }));
+      if (!now.ok) throw new Error('reads');
+      const batch = new OpBatch(now.pkg);
+      const back = { links: new Map() };
+      const formatting = 'useDestinationTheme';
+      importSlides(batch, { source: kept.pkg, slides: [1], after: 0, formatting, back });
+      const tree = shapeTreeOf(batch.pkg, presentationInfo(batch.pkg).slides[1]!.partName);
+      const sp = elements(tree).find((e) => e.local === 'sp');
+      return child(child(sp, 'p:spPr'), 'a:xfrm');
+    };
+    const renamed = (xml: string) => xml.replace('Section Header', 'Other');
+    expect(box((xml) => xml)).toBeUndefined();
+    expect(box(renamed)).toBeUndefined();
+    const another = (xml: string) => renamed(xml).replace(/<p:sp>.*?<\/p:sp>/s, '');
+    expect(box(another)).toBeDefined();
   });
 
   test('two masters with no name are not a master match', () => {

@@ -6,8 +6,7 @@ import { GLUON_LIMITS } from "@matter/sdk";
 import { Gluons, type Handlers } from "@matter/sdk/backend";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { presentationInfo } from "../engine/core/src/store/index.ts";
-import { liveOf, type Open } from "./decks.js";
+import { type Open, slideCountOf } from "./decks.js";
 import { SlidesLibrary } from "./library.js";
 import {
   type CommentRecord,
@@ -58,7 +57,7 @@ export const described = (
 /** Finds decks by name, newest first; describes each deck or `{ gone: true }` when removed. */
 export const deckHolders = (open: Open) =>
   Effect.gen(function* () {
-    const { store, serial } = yield* SlidesLibrary;
+    const { store } = yield* SlidesLibrary;
     return {
       find: Effect.fn(function* ({ query, limit }) {
         const words = (query ?? "").trim().toLowerCase();
@@ -77,12 +76,7 @@ export const deckHolders = (open: Open) =>
         const library = yield* store.get;
         const deck = library.decks.find((each) => each.id === id);
         if (!deck) return { gone: true as const };
-        let slideCount = deck.slideCount;
-        if (slideCount === undefined) {
-          const live = yield* serial(liveOf(open, deck));
-          slideCount = presentationInfo(live.store.package).slides.length;
-        }
-        return described(deck, library.comments, slideCount);
+        return described(deck, library.comments, yield* slideCountOf(open, deck));
       }),
     } satisfies Handlers<typeof DeckGluon, SlidesLibrary>;
   });

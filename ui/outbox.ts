@@ -13,19 +13,20 @@
 // (`EDIT_UNKEPT`) is dropped and said; one that surely didn't run is kept and said, with Try
 // saving again.
 import type { Lasted } from "@matter/sdk/window";
-import type { PersonEdit } from "../src/model.js";
+import type { DeckLive, PersonEdit } from "../src/model.js";
+
+/** A place in a deck's feed: a store of the backend's, and its revision. */
+export type DeckAt = Pick<DeckLive, "epoch" | "revision">;
+
+/** Hears a batch answered: `ok` false is one the deck refused; `at` is where the deck was. */
+type Answered = (on: string, deck: string, batch: Batch, ok: boolean, at: Partial<DeckAt>) => void;
 
 /** A computer's edit call, as `useLastingCall(Decks.edit)` gives it. */
 export type Send = (input: {
   deck: string;
   changeId: string;
   edits: readonly PersonEdit[];
-}) => Promise<
-  Lasted<
-    { readonly revision: number },
-    { readonly code?: string; readonly message: string; readonly guidance?: string | undefined }
-  >
->;
+}) => Promise<Lasted<DeckAt, Problem & Partial<DeckAt> & { readonly code?: string }>>;
 
 /** What the deck's lane says to the window. */
 export interface Problem {
@@ -65,7 +66,7 @@ interface Computer {
 
 const computers = new Map<string, Computer>();
 const listeners = new Set<() => void>();
-const answers = new Set<(on: string, deck: string, batch: Batch, ok: boolean) => void>();
+const answers = new Set<Answered>();
 let nextBatch = 1;
 
 const computerOf = (on: string): Computer => {
@@ -176,7 +177,7 @@ function answer(on: string, deck: string, batch: Batch, ran: Awaited<ReturnType<
       ? undefined
       : { message: ran.problem.message, guidance: ran.problem.guidance };
     set(on, deck, { ...lane, out: undefined, refused: refused ?? lane.refused });
-    for (const heard of answers) heard(on, deck, batch, ran.ok);
+    for (const heard of answers) heard(on, deck, batch, ran.ok, ran.ok ? ran.value : ran.problem);
   } else {
     // It surely didn't run, or it is unknown again: it waits, said, for Try saving again.
     set(on, deck, {
@@ -196,8 +197,7 @@ export const outbox = {
       listeners.delete(listener);
     };
   },
-  /** Hears each batch answered: `ok` false is one the deck refused. */
-  answered(listener: (on: string, deck: string, batch: Batch, ok: boolean) => void) {
+  answered(listener: Answered) {
     answers.add(listener);
     return () => {
       answers.delete(listener);

@@ -95,9 +95,10 @@ export const Decks = defineService("decks", {
     errors: [DeckNotFound],
     timeout: DECK_WORK,
   },
-  /** The person's edits, in order, as one change: the first that can't keep refuses the
-   * rest of the batch, the ones before it staying. A `changeId` sent again (its answer was
-   * lost) changes nothing and answers as the first time did. */
+  /** The person's edits, in order, as one change. One of a thing that can't keep refuses itself
+   * alone, one of a slide the rest of the batch too; the others stay. A `changeId` sent again (its answer was
+   * lost) changes nothing and answers as the first time did. Kept or refused, it answers where
+   * the deck is, whose feed then has all it kept. */
   edit: {
     input: {
       ...deckId,
@@ -107,7 +108,7 @@ export const Decks = defineService("decks", {
         Schema.isMaxLength(GESTURE_MOST),
       ),
     },
-    output: Schema.Struct({ revision: Schema.Int }),
+    output: Schema.Struct({ epoch: Schema.String, revision: Schema.Int }),
     errors: [DeckNotFound, EditUnkept],
     timeout: DECK_WORK,
   },
@@ -121,6 +122,14 @@ export const Decks = defineService("decks", {
   version: {
     input: { ...deckId, version: VersionNumber },
     output: Schema.Struct({ path: Schema.String }),
+    errors: [DeckNotFound, VersionNotFound],
+    timeout: DECK_WORK,
+  },
+  /** A kept version's slide marks by slide id (`slideMarks`), which a window compares its own
+   * slides' with: far less than the version's file. */
+  versionMarks: {
+    input: { ...deckId, version: VersionNumber },
+    output: Schema.Record(Schema.String, Schema.String),
     errors: [DeckNotFound, VersionNotFound],
     timeout: DECK_WORK,
   },
