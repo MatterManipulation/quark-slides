@@ -24,6 +24,8 @@
 - Moving, pasting or deleting up to 1,000 things at once is saved, and so is its Undo. More than 500 was refused, and Try saving again sent the same again.
 - Undo takes back a row or column you added to a table also once you typed in it. It was refused as someone else's change, and so were undoing anything before it and deleting the slide.
 - Redo puts a copied, pasted or new thing back where it was, in its group and behind what was in front of it, rather than in front of everything.
+- Several slides deleted at once go together and come back together, with their links to each other, even when one links to another: the delete stopped half way before. If someone changed one of them meanwhile, none goes.
+- Undo brings back a slide with a threaded comment or an embedded control, which was lost before, and puts a section's first slide back in its own section.
 
 ## 0.1.0
 

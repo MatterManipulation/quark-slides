@@ -156,7 +156,7 @@ export class EditUnkept extends CodedError<EditUnkept>()("EDIT_UNKEPT", {
         : why === "thing-gone"
           ? "That isn't on the slide anymore."
           : why === "lost"
-            ? "That slide can't come back now: Slides restarted since it was deleted."
+            ? "That slide can't come back now: Slides restarted since it was deleted, or can't copy all it holds."
             : "That change didn't keep: something else took its place.",
 }) {}
 

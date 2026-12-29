@@ -7,18 +7,12 @@ import { Person } from "@matter/sdk/backend";
 import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
 import { notesText } from "../engine/core/src/automation/commands/notes-commands.ts";
-import { OpBatch } from "../engine/core/src/automation/commands/op-batch.ts";
-import { packageForSave } from "../engine/core/src/automation/commands/save-repair.ts";
+import { CommandRefusal, OpBatch } from "../engine/core/src/automation/commands/op-batch.ts";
 import { deleteSlidesAt } from "../engine/core/src/automation/commands/slide-commands.ts";
 import { importSlides } from "../engine/core/src/automation/commands/slide-import.ts";
 import { normalizePresentation } from "../engine/core/src/automation/commands/slide-sections.ts";
 import type { AutomationHost } from "../engine/core/src/automation/index.ts";
-import {
-  type PptxPackage,
-  presentationInfo,
-  readPptx,
-  relationshipsOf,
-} from "../engine/core/src/store/index.ts";
+import { type PptxPackage, presentationInfo, readPptx } from "../engine/core/src/store/index.ts";
 import { savedPictureParts } from "../engine/core/src/store/package/saved-pictures.ts";
 import {
   commit,
@@ -47,23 +41,110 @@ type Why = typeof UnkeptWhy.Type;
 const slideIds = (live: Live) =>
   presentationInfo(live.store.package).slides.map((slide) => slide.sldId);
 
-/** The deleted slide `id` as `pkg` has it, for Undo to bring back as it is. */
-const deleted = (pkg: PptxPackage, id: string): Deleted => {
+/** The slides `gone` as `pkg` has them, for Undo to bring back as they are. */
+const deleted = (pkg: PptxPackage, gone: ReadonlySet<string>): Deleted => {
   const batch = new OpBatch(pkg);
   normalizePresentation(batch);
   const { slides } = presentationInfo(batch.pkg);
-  const others = slides.flatMap(({ sldId }, at) => (sldId === id ? [] : [at]));
+  const others = slides.flatMap(({ sldId }, at) => (gone.has(sldId) ? [] : [at]));
   if (others.length > 0) deleteSlidesAt(batch, others);
   // The parts that leaves, each as it is here: deleting the others drops the links to them.
-  // A map of its own, as an edited package reads through the whole deck's.
+  // A map of its own, as an edited package reads through the whole deck's, and without the
+  // pictures replaced since.
   const parts = new Map([...pkg.parts].filter(([name]) => batch.pkg.parts.has(name)));
-  const linked = relationshipsOf(pkg, slides.find(({ sldId }) => sldId === id)?.partName ?? "");
-  return {
-    // As a save writes it: no emptied comment list, which can't be brought back, and no
-    // picture replaced since.
-    deck: { parts: new Map(savedPictureParts(packageForSave({ parts }))) },
-    links: slides.filter(({ partName }) => linked.some(({ target }) => target === partName)),
-  };
+  return { deck: { parts: new Map(savedPictureParts({ parts })) }, slides };
+};
+
+type EditOf<K extends PersonEdit["kind"]> = Extract<PersonEdit, { kind: K }>;
+type Run = (ops: Parameters<Live["store"]["transact"]>[0]) => void;
+
+/** Deletes slides as one, each kept for Undo with its links to the others: all, or none when
+ * someone changed one. */
+const deleteAll = (
+  live: Live,
+  run: Run,
+  edits: readonly EditOf<"delete">[],
+  trash: Map<string, Deleted>,
+): Why | undefined => {
+  const pkg = live.store.package;
+  const ids = slideIds(live);
+  const there = edits.filter(({ slide }) => ids.includes(slide));
+  if (there.length === 0) return undefined;
+  if (there.some(({ slide, expect }) => expect !== undefined && slideMark(pkg, slide) !== expect))
+    return "changed";
+  const gone = new Set(there.map(({ slide }) => slide));
+  const kept = deleted(pkg, gone);
+  const batch = live.batch();
+  normalizePresentation(batch);
+  const { slides } = presentationInfo(batch.pkg);
+  deleteSlidesAt(
+    batch,
+    slides.flatMap(({ sldId }, at) => (gone.has(sldId) ? [at] : [])),
+    0,
+  );
+  run(batch.ops);
+  for (const id of gone) trash.set(id, kept);
+  return undefined;
+};
+
+/** Brings deleted slides back as one, those deleted together with their links to each other:
+ * all that are kept, or none when one can't. One this person's delete didn't take, as another
+ * deleted it first, stays away. */
+const restoreAll = (
+  live: Live,
+  run: Run,
+  edits: readonly EditOf<"restore">[],
+  trash: Map<string, Deleted>,
+): Why | undefined => {
+  const ids = slideIds(live);
+  // A slide of this id while the deleted one is still kept is another slide: say so.
+  if (edits.some(({ slide }) => ids.includes(slide) && trash.has(slide))) return "taken";
+  // The order they'd give one after another, those that stay away in it too, as places count
+  // them. Slides of two deletions can come mixed, and go in by deletion.
+  const order = [...ids];
+  const deletions = new Map<Deleted, string[]>();
+  for (const { slide, at } of edits) {
+    if (order.includes(slide)) continue;
+    order.splice(at, 0, slide);
+    const kept = trash.get(slide);
+    if (kept) deletions.set(kept, [...(deletions.get(kept) ?? []), slide]);
+  }
+  if (order.length === ids.length) return undefined;
+  if (deletions.size === 0) return "lost";
+  const batch = live.batch();
+  normalizePresentation(batch);
+  const here = new Set(ids);
+  for (const [kept, back] of deletions) {
+    const now = new Map(presentationInfo(batch.pkg).slides.map((s) => [s.sldId, s.partName]));
+    const held = presentationInfo(kept.deck).slides.map(({ sldId }) => sldId);
+    const at = back.map((slide) => {
+      const before = order.slice(0, order.indexOf(slide)).filter((id) => here.has(id));
+      here.add(slide);
+      return before.length;
+    });
+    try {
+      importSlides(batch, {
+        source: kept.deck,
+        slides: back.map((id) => held.indexOf(id)),
+        formatting: "useDestinationTheme",
+        back: {
+          at,
+          links: new Map(
+            kept.slides.flatMap(({ sldId, partName }) => {
+              const part = now.get(sldId);
+              return part ? [[partName, part]] : [];
+            }),
+          ),
+        },
+      });
+    } catch (cause) {
+      if (cause instanceof CommandRefusal) return "lost";
+      throw cause;
+    }
+  }
+  run(batch.ops);
+  for (const { slide } of edits) trash.delete(slide);
+  return undefined;
 };
 
 /** Runs one op on the slide `id`, which the deck takes: a refusal is a bug, and fails the
@@ -123,15 +204,16 @@ const isSlideId = (id: string) => /^\d+$/.test(id) && Number(id) >= 256 && Numbe
 
 /** Applies the person's edits in order on the deck's store, inside `commit`. An edit of a thing
  * that can't keep refuses itself alone: words typed before or after it stay. A slide's edit that
- * can't keep refuses the rest too, which may be of that slide. Answers the first refusal. */
+ * can't keep refuses the rest too, which may be of that slide. Slides deleted or brought back one
+ * after another go as one. Answers the first refusal. */
 const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string, Deleted>) => {
-  const run = (ops: Parameters<Live["store"]["transact"]>[0]) => {
+  const run: Run = (ops) => {
     if (ops.length === 0) return;
     const done = live.store.transact(ops, { label: "person", recordsHistory: false });
     if (!done.ok) throw new Error(`The deck refused the person's edit: ${done.rejection.code}`);
   };
-  // Runs of thing edits go as one transaction.
-  let things: ThingEdit[] = [];
+  // Runs of thing edits, of deletes and of restores each go as one transaction.
+  let waiting: PersonEdit[] = [];
   let refused: Why | undefined;
   const keep = (some: readonly ThingEdit[]) => {
     const made = thingOps(live.store.package, some);
@@ -139,16 +221,25 @@ const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string,
     else if (some.length > 1) for (const edit of some) keep([edit]);
     else refused ??= made.unkept;
   };
-  const flush = () => {
-    keep(things);
-    things = [];
+  const flush = (): Why | undefined => {
+    const now = waiting;
+    waiting = [];
+    const things = now.filter((edit) => edit.kind === "thing");
+    if (things.length > 0) keep(things);
+    const gone = now.filter((edit) => edit.kind === "delete");
+    if (gone.length > 0) return deleteAll(live, run, gone, trash);
+    const back = now.filter((edit) => edit.kind === "restore");
+    return back.length > 0 ? restoreAll(live, run, back, trash) : undefined;
   };
   for (const edit of edits) {
-    if (edit.kind === "thing") {
-      things.push(edit);
+    if (waiting[0] && waiting[0].kind !== edit.kind) {
+      const stopped = flush();
+      if (stopped) return refused ?? stopped;
+    }
+    if (edit.kind === "thing" || edit.kind === "delete" || edit.kind === "restore") {
+      waiting.push(edit);
       continue;
     }
-    flush();
     const ids = slideIds(live);
     if (edit.kind === "add") {
       if (ids.includes(edit.as)) continue;
@@ -175,14 +266,6 @@ const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string,
         onSlide(live.host, edit.slide, { op: "moveSlide", index: to });
         break;
       }
-      case "delete": {
-        if (at < 0) break;
-        if (edit.expect !== undefined && slideMark(live.store.package, edit.slide) !== edit.expect)
-          return "changed";
-        trash.set(edit.slide, deleted(live.store.package, edit.slide));
-        onSlide(live.host, edit.slide, { op: "deleteSlide" });
-        break;
-      }
       case "duplicate": {
         if (ids.includes(edit.as)) break;
         if (at < 0) return "slide-gone";
@@ -192,41 +275,10 @@ const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string,
         if (made) renameSlide(live, made, edit.as);
         break;
       }
-      case "restore": {
-        // A slide of this id while the deleted one is still kept is another slide: say so.
-        if (at >= 0) {
-          if (trash.has(edit.slide)) return "taken";
-          break;
-        }
-        const kept = trash.get(edit.slide);
-        if (!kept) return "lost";
-        const batch = live.batch();
-        normalizePresentation(batch);
-        const { slides } = presentationInfo(batch.pkg);
-        importSlides(batch, {
-          source: kept.deck,
-          slides: [0],
-          after: Math.min(edit.at, ids.length) - 1,
-          formatting: "useDestinationTheme",
-          back: {
-            links: new Map(
-              kept.links.flatMap(({ sldId, partName }) => {
-                const now = slides.find((slide) => slide.sldId === sldId);
-                return now ? [[partName, now.partName]] : [];
-              }),
-            ),
-          },
-        });
-        run(batch.ops);
-        const made = slideIds(live).find((id) => !ids.includes(id));
-        if (made) renameSlide(live, made, edit.slide);
-        trash.delete(edit.slide);
-        break;
-      }
     }
   }
-  flush();
-  return refused;
+  const stopped = flush();
+  return refused ?? stopped;
 };
 
 export const makeWindowActs = (open: Open) =>

@@ -24,6 +24,7 @@ import type { Change, PersonEdit } from "../src/model.js";
 import { editsOf, slideMark, type ThingEdit, thingOps, thingsOf } from "../src/person-edits.js";
 import { DeckReplica, UNDO_REFUSED } from "../ui/replica.js";
 import { deleteSteps } from "../ui/slide-steps.js";
+import { fixture } from "./support.js";
 
 const blank = readFileSync(join(import.meta.dirname, "../assets/blank.pptx"));
 
@@ -642,6 +643,28 @@ describe("the window's copy of a deck", () => {
       "Quarterly review",
     ]);
     editor.destroy();
+  });
+
+  it("redoes the deletion of two slides after an agent deleted one of them", () => {
+    const bytes = new Uint8Array(readFileSync(fixture("sample.pptx")));
+    const backend = backendOver(bytes);
+    const window = windowOver(bytes, backend);
+    const [, one = "", other = ""] = presentationInfo(backend.store.package).slides.map(
+      (slide) => slide.sldId,
+    );
+    const { forward, back } = deleteSteps(window.replica.confirmed.package, [one, other]);
+    window.replica.act(forward, back);
+    expect(window.replica.undo()).toBe(true);
+    const gone = createStoreAutomationHost(backend.store).execute({
+      operations: [
+        { op: "getSlide", key: { id: one } },
+        { op: "deleteSlide", slide: { result: 0 } },
+      ],
+    });
+    expect(gone.ok).toBe(true);
+    window.deliver();
+    expect(window.replica.redo()).toBe(true);
+    expect(window.pending()).toEqual(forward);
   });
 
   it("undoes and redoes Replace picture across backend rId rewrites, and still refuses if an agent changed it", async () => {

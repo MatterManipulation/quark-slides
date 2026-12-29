@@ -220,10 +220,11 @@ export interface Open {
   readonly trashes: Map<string, Map<string, Deleted>>;
 }
 
-/** A slide deleted: its deck with it alone, and the other slides it links to. */
+/** Slides deleted together: their deck with them alone, and every slide it had then, which
+ * they may link to. */
 export interface Deleted {
   readonly deck: PptxPackage;
-  readonly links: readonly { readonly sldId: string; readonly partName: string }[];
+  readonly slides: readonly { readonly sldId: string; readonly partName: string }[];
 }
 
 export const makeOpen = Effect.gen(function* () {
