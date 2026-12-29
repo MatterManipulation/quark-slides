@@ -244,8 +244,9 @@ it("a slide's mark is the same however its pictures are numbered, and moves with
     png.data.fill(shade);
     return PNG.sync.write(png).toString("base64");
   };
-  /** A slide with a picture for each of `shades`, whose relationship ids count from `first`. */
-  const deck = (shades: readonly number[], first: number, notes = "Say hello") => {
+  /** A slide with a picture for each of `shades`, whose relationship ids count from `first`; `link`
+   * writes each picture's own attribute and a second one beside it. */
+  const deck = (shades: readonly number[], first: number, notes = "Say hello", link = "$&") => {
     const read = readPptx(
       new Uint8Array(readFileSync(join(import.meta.dirname, "../assets/blank.pptx"))),
     );
@@ -267,10 +268,9 @@ it("a slide's mark is the same however its pictures are numbered, and moves with
     const files = unzipSync(writePptx(store.package));
     for (const name of Object.keys(files).filter((each) => /slides\/(_rels\/)?slide1\./.test(each)))
       files[name] = strToU8(
-        strFromU8(files[name] ?? new Uint8Array()).replace(
-          /"rId(\d+)"/g,
-          (_, id) => `"rId${first + Number(id)}"`,
-        ),
+        strFromU8(files[name] ?? new Uint8Array())
+          .replace(/"rId(\d+)"/g, (_, id) => `"rId${first + Number(id)}"`)
+          .replace(/r:embed=("rId\d+")/g, link),
       );
     const again = readPptx(zipSync(files));
     if (!again.ok) throw new Error("reads again");
@@ -284,10 +284,13 @@ it("a slide's mark is the same however its pictures are numbered, and moves with
   expect(deck([10, 201], 0)).not.toBe(mark);
   expect(deck([200, 10], 0)).not.toBe(mark);
   expect(deck([10, 200], 0, "Say goodbye")).not.toBe(mark);
+  const linked = deck([10, 200], 0, "Say hello", 'r:embed=$1 r:link="rId99"');
+  expect(deck([10, 200], 0, "Say hello", 'r:link="rId99" r:embed=$1')).toBe(linked);
+  expect(deck([10, 200], 0, "Say hello", 'r:link=$1 r:embed="rId99"')).not.toBe(linked);
 });
 
 it.effect(
-  "a slide is deleted right after its picture was replaced, by another before the answer or by the same one after it",
+  "a slide is deleted right after a picture on it was replaced or pasted, before the answer or after it",
   () =>
     Effect.gen(function* () {
       const quark = yield* yes();
@@ -299,7 +302,12 @@ it.effect(
       };
       const path = join(yield* scratch, "photo.png");
       yield* Effect.promise(() => writeFile(path, png(10)));
-      for (const [at, shade] of [200, 10].entries()) {
+      const acts = [
+        { type: "replaceImage", shade: 200, answered: false },
+        { type: "replaceImage", shade: 10, answered: true },
+        { type: "insertImage", shade: 90, answered: false },
+      ] as const;
+      for (const [at, { type, shade, answered }] of acts.entries()) {
         const slide = slides[at] ?? "";
         yield* edit(quark, deck, [
           { op: "getSlide", key: { id: slide }, ref: "s" },
@@ -316,18 +324,18 @@ it.effect(
         editor.setSelection({ kind: "shapes", nodeIds: [picture?.el.id ?? ""] });
         const before = editor.session?.store.package ?? pkg;
         const size = { mime: "image/png", width: 2, height: 2 };
-        expect(editor.exec({ type: "replaceImage", bytes: png(shade), ...size }).ok).toBe(true);
+        expect(editor.exec({ type, bytes: png(shade), ...size }).ok).toBe(true);
         const after = editor.session?.store.package ?? pkg;
         const edits = editsOf(before, after, [partOf(after, slide)]);
         expect(edits).toHaveLength(1);
         const { forward } = deleteSteps(after, [slide]);
         editor.destroy();
-        const batches = at === 0 ? [[...edits, ...forward]] : [edits, forward];
+        const batches = answered ? [edits, forward] : [[...edits, ...forward]];
         for (const [n, batch] of batches.entries())
           yield* quark.call(Decks.edit, { deck, changeId: `${slide}-${n}`, edits: batch });
       }
       const left = yield* quark.agent.call(Tools.outline, { deck });
-      expect(left.slides.map(({ id }) => id)).toEqual([slides[2]]);
+      expect(left.slides).toEqual([]);
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );

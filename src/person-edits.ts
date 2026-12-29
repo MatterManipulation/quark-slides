@@ -32,6 +32,7 @@ import {
   specOf,
   type XmlPart,
 } from "../engine/core/src/store/index.ts";
+import { relationshipById } from "../engine/core/src/store/package/package.ts";
 import { bytesFingerprint } from "../engine/core/src/store/package/serialize.ts";
 
 /** Which part of a thing an edit sets: its text body, its place and size, or all of it. */
@@ -443,40 +444,54 @@ export const reversed = (edit: ThingEdit, before: NodeSpec | null, at?: number):
   };
 };
 
-/** A slide's part with its relationship ids blank, and those ids in order. */
+/** A slide's part marked without its relationship ids, and those ids in order: an element's by
+ * their attributes' names, as the mark takes them. Kept while the part is. */
 const linksOf = (xml: XmlPart): Links => {
   const known = links.get(xml);
   if (known) return known;
   const ids: string[] = [];
-  const blank = (el: Element): Element => ({
-    ...el,
-    attrs: el.attrs.map((a) => {
-      if (a.ns !== NS.r) return a;
-      ids.push(a.value);
-      return { ...a, value: "" };
-    }),
-    children: el.children.map((child) => (child.type === "text" ? child : blank(child))),
-  });
-  const made = { bare: { ...xml, root: blank(xml.root) }, ids };
+  const blank = (el: Element): Element => {
+    const named = el.attrs.filter((a) => a.ns === NS.r);
+    ids.push(...named.sort((a, b) => (a.local < b.local ? -1 : 1)).map((a) => a.value));
+    return {
+      ...el,
+      attrs: named.length
+        ? el.attrs.map((a) => (a.ns === NS.r ? { ...a, value: "" } : a))
+        : el.attrs,
+      children: el.children.map((child) => (child.type === "text" ? child : blank(child))),
+    };
+  };
+  const made = { mark: partMark({ ...xml, root: blank(xml.root) }), ids };
   links.set(xml, made);
   return made;
 };
 interface Links {
-  readonly bare: XmlPart;
+  readonly mark: string;
   readonly ids: readonly string[];
 }
 const links = new WeakMap<XmlPart, Links>();
 
-/** What the relationship `id` of a slide leads to: a picture's bytes, else the id itself. */
+/** What the relationship `id` of a slide leads to: a picture by its bytes, else the id itself. */
 const linkMark = (pkg: PptxPackage, part: string, id: string): string => {
-  const target = relTarget(pkg, part, id);
-  const media = target ? pkg.parts.get(target) : undefined;
-  if (media?.kind !== "binary") return id;
-  const known = marks.get(media.bytes);
-  if (known) return known;
-  const made = bytesFingerprint(media.bytes);
-  marks.set(media.bytes, made);
-  return made;
+  const rel = relationshipById(pkg, part, id);
+  const name = rel?.type === REL.image && rel.target && equivalentPartName(pkg, rel.target);
+  const picture = name ? pkg.parts.get(name) : undefined;
+  return picture?.kind === "binary" ? pictureMark(picture.bytes) : id;
+};
+
+const SAMPLES = 16;
+const SAMPLE_BYTES = 1024;
+/** A picture by its length and samples from its start to its end, so a deck of large photos opens
+ * as fast. A picture of the very same length that differs only between the samples is missed,
+ * which a PNG hardly ever does: it ends in checksums of its image. */
+const pictureMark = (bytes: Uint8Array): string => {
+  const step = Math.max(0, bytes.length - SAMPLE_BYTES) / (SAMPLES - 1);
+  const samples = new Uint8Array(SAMPLES * SAMPLE_BYTES);
+  for (let n = 0; n < SAMPLES; n++) {
+    const from = Math.floor(n * step);
+    samples.set(bytes.subarray(from, from + SAMPLE_BYTES), n * SAMPLE_BYTES);
+  }
+  return `${bytes.length} ${bytesFingerprint(samples)}`;
 };
 
 /** A slide's own part and speaker notes as written, which any change of either moves: what an
@@ -487,8 +502,8 @@ export const slideMark = (pkg: PptxPackage, slide: string): string | undefined =
   const ref = presentationInfo(pkg).slides.find((each) => each.sldId === slide);
   const xml = ref ? pkg.parts.get(ref.partName) : undefined;
   if (xml?.kind !== "xml") return undefined;
-  const { bare, ids } = linksOf(xml.xml);
-  const body = [partMark(bare), ...ids.map((id) => linkMark(pkg, xml.partName, id))].join(" ");
+  const { mark, ids } = linksOf(xml.xml);
+  const body = [mark, ...ids.map((id) => linkMark(pkg, xml.partName, id))].join(" ");
   const notesName = ref?.notesPart ? equivalentPartName(pkg, ref.notesPart) : undefined;
   const notes = notesName ? pkg.parts.get(notesName) : undefined;
   if (!notes) return body;
