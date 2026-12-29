@@ -106,6 +106,43 @@ it.effect(
 );
 
 it.effect(
+  "words typed before and after an edit of a thing that is gone stay, and that edit alone is refused",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const { deck, slides } = yield* threeSlides(quark);
+      const typed = (slide: string | undefined, words: string, thing?: string) =>
+        Effect.gen(function* () {
+          if (!slide) throw new Error("slides");
+          const [title] = (yield* quark.agent.call(Tools.read, { deck, slide })).things;
+          if (!title) throw new Error("a title");
+          const pkg = yield* shown(quark, deck);
+          const now = partNow(pkg, { slide, thing: title.id, aspect: "text" });
+          const to = JSON.parse(JSON.stringify(now).replace(/Slide \d/, words));
+          return {
+            kind: "thing" as const,
+            slide,
+            thing: thing ?? title.id,
+            aspect: "text" as const,
+            to,
+          };
+        });
+      const edits = [
+        yield* typed(slides[0], "Before it"),
+        yield* typed(slides[1], "Nowhere", "999"),
+        yield* typed(slides[2], "After it"),
+      ];
+      const refused = yield* quark
+        .call(Decks.edit, { deck, changeId: "around", edits })
+        .pipe(Effect.flip);
+      expect(refused).toMatchObject({ code: "EDIT_UNKEPT", why: "thing-gone" });
+      const { slides: now } = yield* quark.agent.call(Tools.outline, { deck });
+      expect(now.map((slide) => slide.title)).toEqual(["Before it", "Slide 2", "After it"]);
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
   "the slide list moves, duplicates, deletes and brings back slides by their ids, and comments stay on theirs",
   () =>
     Effect.gen(function* () {

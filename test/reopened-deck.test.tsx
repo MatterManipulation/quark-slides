@@ -461,6 +461,23 @@ it("keeps what the deck took when an older change lands after its answer", async
   await window.leaves();
 });
 
+it("waits for the feed, asking nothing more, when the deck's file is of a later epoch than it", async () => {
+  const backend = backendOver(twoSlides());
+  const window = await windowOn(backend);
+  const arrive = backend.port.hold(Decks.source);
+  await act(async () => backend.reopens());
+  const hears = backend.holdsFeed();
+  await act(async () => backend.reopens());
+  await act(async () => arrive());
+  await settle();
+  expect(backend.port.callsOf(Decks.source)).toHaveLength(2);
+  await act(async () => hears());
+  await settle();
+  expect(window.open().epoch).toBe("e3");
+  expect(window.kinds).toEqual(["opening", "ready"]);
+  await window.leaves();
+});
+
 it("never waits for an older epoch than the one it is on", async () => {
   const backend = backendOver(twoSlides());
   const window = await windowOn(backend);

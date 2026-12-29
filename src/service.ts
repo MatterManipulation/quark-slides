@@ -92,8 +92,8 @@ export const Decks = defineService("decks", {
     errors: [DeckNotFound],
     timeout: DECK_WORK,
   },
-  /** The person's edits, in order, as one change: the first that can't keep refuses the
-   * rest of the batch, the ones before it staying. A `changeId` sent again (its answer was
+  /** The person's edits, in order, as one change. One of a thing that can't keep refuses itself
+   * alone, one of a slide the rest of the batch too; the others stay. A `changeId` sent again (its answer was
    * lost) changes nothing and answers as the first time did. Kept or refused, it answers where
    * the deck is, whose feed then has all it kept. */
   edit: {

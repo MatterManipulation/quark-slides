@@ -67,8 +67,9 @@ export function useOpenDeck(
     live.kind === "ready" ? live.value : live.kind === "loading" ? live.last : undefined;
   const file = source.kind === "ready" ? source.value : undefined;
   const epoch = value?.epoch;
-  // The source answers the store it opened; a feed of another store reads it anew.
-  const stale = file !== undefined && epoch !== undefined && file.epoch !== epoch;
+  // The source answers the store it opened; a feed of a later store reads it anew. One ahead of
+  // the feed waits for it.
+  const stale = file !== undefined && epoch !== undefined && file.epoch < epoch;
   const again = useEffectEvent(() => source.again());
   useEffect(() => {
     if (stale) again();
@@ -79,7 +80,7 @@ export function useOpenDeck(
   const fetched = useEffectEvent((path: string) => deckBytes({ fileUrl }, path));
   const isOpen = useEffectEvent(() => open !== undefined);
   useEffect(() => {
-    if (!ready || !faces || !file || stale || epoch === undefined) return;
+    if (!ready || !faces || !file || file.epoch !== epoch) return;
     let live = true;
     setUnread(undefined);
     got.current = new Map();
@@ -97,7 +98,7 @@ export function useOpenDeck(
     return () => {
       live = false;
     };
-  }, [ready, file, stale, epoch, deck, on, send]);
+  }, [ready, file, epoch, deck, on, send]);
   useEffect(() => () => opened?.destroy(), [opened]);
 
   // What follows on: the pictures a change names as files come first, then it is replayed.
