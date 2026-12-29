@@ -8,6 +8,7 @@
 - Slides takes much less memory with many decks: the page of decks no longer opens each one for its cover, which is kept beside the deck and drawn again only when the deck or Slides changes.
 - An open deck stays light however long you work on it: each edit sends its windows only what changed, where it sent every earlier edit again. It matters most on a phone or another computer.
 - A deck opens with half the download, and a new version of it downloads next to nothing: the dots on the slides changed since the last version no longer fetch that version's whole file, which a deck of photos on a phone or another computer waited for.
+- Presenting a deck of photos, or comparing its versions, no longer takes more memory each time. A save that fails leaves no unfinished file beside the deck.
 
 ## 0.1.0
 
