@@ -1,10 +1,13 @@
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { presentationInfo, readPptx } from "../engine/core/src/store/index.ts";
+import { changedSlides } from "../src/decks.js";
 import { Tools } from "../src/service.js";
-import { edit, fill, layoutId, slides } from "./support.js";
+import { edit, fill, fixture, layoutId, slides } from "./support.js";
 
 it.effect(
   "versions name the slides changed since the one before",
@@ -39,6 +42,65 @@ it.effect(
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );
+
+/** A four-slide deck's parts, and some of them written anew. */
+const parts = unzipSync(readFileSync(fixture("slide-structure.pptx")));
+const written = (name: string, from: string | RegExp, to: string) => ({
+  [name]: strToU8(strFromU8(parts[name]).replace(from, to)),
+});
+const slideIds = () => {
+  const read = readPptx(zipSync(parts));
+  if (!read.ok) throw new Error("The deck reads");
+  return presentationInfo(read.pkg).slides.map((slide) => slide.sldId);
+};
+/** `zip` with `value` at `at` in the directory record of each entry `which` names. */
+const mislabelled = (zip: Uint8Array, which: string, at: number, value: number) => {
+  const view = new DataView(zip.buffer);
+  let record = view.getUint32(zip.length - 6, true);
+  while (view.getUint32(record, true) === 0x02014b50) {
+    const end = record + 46 + view.getUint16(record + 28, true);
+    if (strFromU8(zip.subarray(record + 46, end)).startsWith(which))
+      view.setUint32(record + at, value, true);
+    record = end + view.getUint16(record + 30, true) + view.getUint16(record + 32, true);
+  }
+  return zip;
+};
+
+it("listing a version's changed slides reads only the parts that differ", () => {
+  // Slide three is packed in a way nothing reads, so a deck read whole is refused.
+  const file = (more: typeof parts) =>
+    mislabelled(zipSync({ ...parts, ...more }), "ppt/slides/slide3.xml", 10, 99);
+  expect(readPptx(file({})).ok).toBe(false);
+  const second = file(written("ppt/slides/slide2.xml", "Title", "Totle"));
+  expect(changedSlides(file({}), second)).toEqual([slideIds()[1]]);
+  expect(changedSlides(file({}), file({}))).toEqual([]);
+});
+
+const types = "[Content_Types].xml";
+const { "ppt/presentation.xml": main, "ppt/_rels/presentation.xml.rels": mainRels } = parts;
+it.each([
+  ["whose zip has no checksums", {}, (zip: Uint8Array) => mislabelled(zip, "", 16, 0)],
+  [
+    "whose slides have a general type",
+    written(types, /[^"]*presentationml\.slide\+xml/g, "application/xml"),
+  ],
+  [
+    "whose main part has another name",
+    {
+      ...written(types, "/ppt/presentation.xml", "/ppt/main.xml"),
+      ...written("_rels/.rels", "ppt/presentation.xml", "ppt/main.xml"),
+      "ppt/main.xml": main,
+      "ppt/_rels/main.xml.rels": mainRels,
+    },
+  ],
+])("a deck %s still lists every slide a theme change changed", (_, own, as = (zip) => zip) => {
+  const file = (more: typeof parts) => as(zipSync({ ...parts, ...own, ...more }));
+  const themed = file(
+    written("ppt/theme/theme1.xml", /srgbClr val="....../, 'srgbClr val="123456'),
+  );
+  expect(slideIds()).toHaveLength(4);
+  expect(changedSlides(file({}), themed)).toEqual(slideIds());
+});
 
 it.effect(
   "a comment stays on its slide and thing when the slide moves",

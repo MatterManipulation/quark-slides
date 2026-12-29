@@ -4,6 +4,7 @@
 
 - A phone held sideways, or any short window, gives the slide all the height: the slides are a narrow rail beside it, the deck's row is one line with the zoom and the speaker notes, and notes, comments and versions open beside the slide. The slide is always fitted whole, however little room it has, and so is a slide show's and the presenter view's.
 - A change to a deck saves much faster, most of all with many photos, and holds up your other decks far less: only what changed is written anew. A deck with a very large blank picture opens again after a change; before, it could be lost.
+- Commenting on a changed deck, handing it to an agent, exporting it, saving a version and restoring one take far less time on a long deck, and hold up your other decks less.
 
 ## 0.1.0
 

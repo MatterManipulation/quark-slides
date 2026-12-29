@@ -41,7 +41,9 @@ import {
   type PptxOp,
   type PptxPackage,
   presentationInfo,
+  REL,
   readPptx,
+  relationshipsOf,
   relsPartName,
   type StoreChange,
 } from "../engine/core/src/store/index.ts";
@@ -60,7 +62,7 @@ import {
 import { SlidesLibrary } from "./library.js";
 import { type PictureFile, slideSvg } from "./look.js";
 import type { AgentRecord, Change, DeckLive, DeckRecord, Reason, SlidePreview } from "./model.js";
-import { isTemplate, type Opened, opened, writeKeeping } from "./package-bytes.js";
+import { isTemplate, type Opened, onlyDiffering, opened, writeKeeping } from "./package-bytes.js";
 import type { Measurer } from "./text.js";
 
 /** A deck open this run. */
@@ -436,10 +438,21 @@ export const slidesTouched = (
   });
 };
 
-/** The slides `next` changed or added since `before`. */
+/** Whether every slide the deck's relationships name reads as one. */
+const readsEverySlide = (pkg: PptxPackage) => {
+  const { presentationPart, slides } = presentationInfo(pkg);
+  const named = relationshipsOf(pkg, presentationPart).filter((rel) => rel.type === REL.slide);
+  return named.length === slides.length;
+};
+
+/** The slides `next` changed or added since `before`. Parts both files hold alike aren't read,
+ * unless a slide or the presentation can't be told without them. */
 export const changedSlides = (before: Uint8Array, next: Uint8Array): string[] => {
-  const a = readPptx(before);
-  const b = readPptx(next);
+  const differing = onlyDiffering(before, next);
+  if (differing?.length === 0) return [];
+  let [a, b] = (differing ?? [before, next]).map((bytes) => readPptx(bytes));
+  if (differing && !(a.ok && b.ok && readsEverySlide(a.pkg) && readsEverySlide(b.pkg)))
+    [a, b] = [readPptx(before), readPptx(next)];
   if (!a.ok || !b.ok) return [];
   const diff = diffPackages(a.pkg, b.pkg);
   return slidesTouched(b.pkg, diff.ok ? diff.parts : [...b.pkg.parts.keys()], a.pkg);
