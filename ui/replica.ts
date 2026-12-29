@@ -438,8 +438,13 @@ const editsHold = (pkg: PptxPackage, edits: readonly PersonEdit[]): boolean => {
       }
       case "move":
         return edit.expect === undefined || order.indexOf(edit.slide) === edit.expect;
+      // One that's gone already is as the step leaves it.
       case "delete":
-        return edit.expect === undefined || slideMark(pkg, edit.slide) === edit.expect;
+        return (
+          edit.expect === undefined ||
+          !order.includes(edit.slide) ||
+          slideMark(pkg, edit.slide) === edit.expect
+        );
       default:
         return true;
     }
