@@ -601,18 +601,25 @@ export const makeTools = (open: Open, pages: Pages) => {
     byName: string,
   ) {
     if (!replies?.length) return { resolved: undefined, skipped: undefined };
+    const { store, serial } = yield* SlidesLibrary;
     const resolved: string[] = [];
     const skipped: string[] = [];
-    for (const each of replies) {
-      const answered = yield* Effect.gen(function* () {
-        if ((yield* commentOf(each.comment)).deck !== deckId) return false;
-        if (each.body) yield* reply(each.comment, each.body, byName);
-        if (each.resolve !== false) yield* setStatus(each.comment, "resolved");
-        return true;
-      }).pipe(Effect.catchTag("COMMENT_NOT_FOUND", () => Effect.succeed(false)));
-      if (!answered) skipped.push(each.comment);
-      else if (each.resolve !== false) resolved.push(each.comment);
-    }
+    // One write of the library for all of them: each one is the whole file.
+    yield* serial(
+      store.change((draft) => {
+        for (const { comment: id, body, resolve } of replies) {
+          const comment = draft.comments.find((each) => each.id === id);
+          if (comment?.deck !== deckId) {
+            skipped.push(id);
+            continue;
+          }
+          if (body) comment.replies.push({ by: byName, body, at: new Date().toISOString() });
+          if (resolve === false) continue;
+          comment.status = "resolved";
+          resolved.push(id);
+        }
+      }),
+    );
     return {
       resolved,
       skipped: skipped.length ? skipped : undefined,
