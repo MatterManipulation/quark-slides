@@ -55,10 +55,15 @@ function slides(host: AutomationHost): readonly AutomationHandle[] {
 const notes = (host: AutomationHost, slide: AutomationHandle) =>
   ok(host, [{ op: 'readSlideNotes', slide }])[0];
 
+const blankSlide = { layout: 'blank' as const, shapes: '' };
+const twoSlides = (): Uint8Array => buildPptx({ slides: [blankSlide, blankSlide] });
+
 /** Two slides, no notes, and no notes master; `patch` changes `ppt/presentation.xml` and its rels. */
-function bare(patch: (xml: string) => string = (xml) => xml): Uint8Array {
-  const slide = { layout: 'blank' as const, shapes: '' };
-  const files = unzipSync(withoutNotesMaster(buildPptx({ slides: [slide, slide] })));
+function bare(
+  patch: (xml: string) => string = (xml) => xml,
+  bytes = withoutNotesMaster(twoSlides())
+): Uint8Array {
+  const files = unzipSync(bytes);
   for (const name of ['ppt/presentation.xml', 'ppt/_rels/presentation.xml.rels'])
     files[name] = strToU8(patch(strFromU8(files[name]!)));
   return zipSync(files);
@@ -117,6 +122,24 @@ describe('automation host: speaker notes', () => {
     expect(entries).toHaveLength(1);
     expect(entries).not.toContain('rId99');
     expect(info.notesMasterPart).toBe(masters[0]);
+  });
+
+  test('a notes master the presentation relates to but does not list is listed, by its own name', () => {
+    const gone = `<Relationship Id="rId98" Type="${REL.notesMaster}" Target="notesMasters/gone.xml"/>`;
+    const unlisted = (xml: string) =>
+      xml
+        .replace(/<p:notesMasterIdLst>.*?<\/p:notesMasterIdLst>/, '')
+        .replace('Target="notesMasters/', 'Target="NotesMasters/')
+        .replace(/<Relationships [^>]*>/, `$&${gone}`);
+    const host = open(bare(unlisted, twoSlides()));
+    ok(host, [{ op: 'setSlideNotes', slide: slides(host)[0]!, text: 'Say this' }]);
+    const { pkg, info, lists, masters } = whole(saved(host));
+    expect(masters).toHaveLength(1);
+    expect(lists.filter((name) => name === 'notesMasterIdLst')).toHaveLength(1);
+    const named = (part: string) =>
+      relationshipsOf(pkg, part).filter((r) => r.type === REL.notesMaster);
+    expect(named(info.presentationPart)).toHaveLength(1);
+    expect(named(info.slides[0]!.notesPart!).map((r) => r.target)).toEqual(masters);
   });
 
   test('reads, edits, and creates the notes slide, and the notes survive save and reopen', () => {

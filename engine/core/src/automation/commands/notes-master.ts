@@ -5,6 +5,7 @@ import {
   CONTENT_TYPE,
   equivalentPartName,
   NS,
+  type PptxPackage,
   presentationInfo,
   REL,
   relationshipsOf,
@@ -22,25 +23,44 @@ import {
 import { specFromXml } from './shape-commands.ts';
 import { NS_DECL, SP_TREE_HEAD } from './slide-commands.ts';
 
-/** The notes master part of the presentation, added with a theme of its own when it has none. */
+/**
+ * The notes master part of the presentation. One it doesn't list, but relates to or has notes
+ * slides that name, is listed; with none, one is added.
+ */
 export function notesMasterOf(batch: OpBatch): string {
-  const { presentationPart, notesMasterPart, width, height } = presentationInfo(batch.pkg);
-  if (notesMasterPart && equivalentPartName(batch.pkg, notesMasterPart)) return notesMasterPart;
-  // Relationships the presentation doesn't list: one to a notes master is listed again, and
-  // one to no part goes, so there is one in the end.
-  const related = relationshipsOf(batch.pkg, presentationPart).filter(
-    (r) => r.type === REL.notesMaster
-  );
-  const there = related.find((r) => r.target && equivalentPartName(batch.pkg, r.target));
-  if (there) {
-    listNotesMaster(batch, there.id);
-    return there.target!;
-  }
+  const { presentationPart, notesMasterPart, slides } = presentationInfo(batch.pkg);
+  const listed = notesMasterNamed(batch.pkg, notesMasterPart);
+  if (listed) return listed;
+  const mastersOf = (part: string | undefined) =>
+    part ? relationshipsOf(batch.pkg, part).filter((r) => r.type === REL.notesMaster) : [];
+  const related = mastersOf(presentationPart);
+  const master =
+    [...related, ...slides.flatMap((slide) => mastersOf(slide.notesPart))]
+      .map((r) => notesMasterNamed(batch.pkg, r.target))
+      .find((name) => name !== undefined) ?? addNotesMaster(batch);
+  // The presentation keeps one relationship to a notes master, by the part's own name.
   removeRelationships(
     batch,
     presentationPart,
     related.map((r) => r.id)
   );
+  listNotesMaster(batch, addRelationship(batch, presentationPart, REL.notesMaster, master));
+  return master;
+}
+
+/**
+ * The own name of the part that `target` names, in any casing, unless its root says it isn't a
+ * notes master. One whose XML can't be read counts as one, and is left alone.
+ */
+function notesMasterNamed(pkg: PptxPackage, target: string | undefined): string | undefined {
+  const name = target && equivalentPartName(pkg, target);
+  const root = name ? xmlPartOf(pkg, name)?.root : undefined;
+  return !root || (root.ns === NS.p && root.local === 'notesMaster') ? name : undefined;
+}
+
+/** Add a notes master part with a theme of its own. */
+function addNotesMaster(batch: OpBatch): string {
+  const { width, height } = presentationInfo(batch.pkg);
   const theme = freePartName(batch, '/ppt/theme/theme', '.xml');
   batch.push({ op: 'addPart', part: theme, xml: THEME });
   const master = freePartName(batch, '/ppt/notesMasters/notesMaster', '.xml');
@@ -50,7 +70,6 @@ export function notesMasterOf(batch: OpBatch): string {
     [theme, CONTENT_TYPE.theme],
     [master, CONTENT_TYPE.notesMaster],
   ]);
-  listNotesMaster(batch, addRelationship(batch, presentationPart, REL.notesMaster, master));
   return master;
 }
 

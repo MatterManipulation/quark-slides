@@ -99,6 +99,14 @@ function backendOver(bytes: Uint8Array) {
       );
       if ("unkept" in made) return made.unkept;
       if (made.ops.length) store.transact(made.ops, { label: "person", recordsHistory: false });
+      for (const edit of edits)
+        if (edit.kind === "notes")
+          host.execute({
+            operations: [
+              { op: "getSlide", key: { id: edit.slide } },
+              { op: "setSlideNotes", slide: { result: 0 }, text: edit.text },
+            ],
+          });
       return undefined;
     },
     /** An agent writes `text` into thing `n` of the slide. */
@@ -320,6 +328,26 @@ describe("the window's copy of a deck", () => {
     expect(window.replica.redo()).toBe(true);
     window.deliver();
     expect(backend.textOf(0)).toBe("The person's title");
+  });
+
+  it("Undo takes back the first note of a deck with no notes master", () => {
+    const bytes = withoutNotesMaster(deckBytes());
+    const backend = backendOver(bytes);
+    const window = windowOver(bytes, backend);
+    const note = { kind: "notes" as const, slide: backend.slide() };
+    window.replica.act(
+      [{ ...note, text: "Say hello", expect: "" }],
+      [{ ...note, text: "", expect: "Say hello" }],
+    );
+    window.deliver();
+    expect(notesText(window.editor.package, 0)).toBe("Say hello");
+
+    expect(window.replica.undo()).toBe(true);
+    window.deliver();
+    expect(notesText(backend.store.package, 0)).toBe("");
+    expect(canonicalPackageFingerprint(window.editor.package)).toBe(
+      canonicalPackageFingerprint(backend.store.package),
+    );
   });
 
   it("Undo is refused when an agent changed the same thing since", () => {
