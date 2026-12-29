@@ -36,6 +36,7 @@ import {
   specOf,
   type XmlPart,
 } from "../engine/core/src/store/index.ts";
+import { bytesFingerprint } from "../engine/core/src/store/package/serialize.ts";
 
 /** Which part of a thing an edit sets: its text body, its place and size, or all of it. */
 export type Aspect = "text" | "box" | "whole";
@@ -461,7 +462,7 @@ export const slideMark = (pkg: PptxPackage, slide: string): string | undefined =
   const notesName = ref?.notesPart ? equivalentPartName(pkg, ref.notesPart) : undefined;
   const notes = notesName ? pkg.parts.get(notesName) : undefined;
   if (!notes) return body;
-  return `${body}\0${notes.kind === "xml" ? partMark(notes.xml) : toBase64(notes.bytes)}`;
+  return `${body}\0${notes.kind === "xml" ? partMark(notes.xml) : bytesFingerprint(notes.bytes)}`;
 };
 const partMark = (xml: XmlPart): string => {
   const known = marks.get(xml);
@@ -470,5 +471,13 @@ const partMark = (xml: XmlPart): string => {
   marks.set(xml, made);
   return made;
 };
+/** Every slide's mark by its id: the backend sends a version's, the window compares its own. */
+export const slideMarks = (pkg: PptxPackage): Record<string, string> =>
+  Object.fromEntries(
+    presentationInfo(pkg).slides.flatMap(({ sldId }) => {
+      const mark = slideMark(pkg, sldId);
+      return mark === undefined ? [] : [[sldId, mark]];
+    }),
+  );
 /** A part's mark, kept while the part is: an edit makes a new part. */
 const marks = new WeakMap<object, string>();

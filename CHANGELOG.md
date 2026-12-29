@@ -3,6 +3,25 @@
 ## Unreleased
 
 - A phone held sideways, or any short window, gives the slide all the height: the slides are a narrow rail beside it, the deck's row is one line with the zoom and the speaker notes, and notes, comments and versions open beside the slide. The slide is always fitted whole, however little room it has, and so is a slide show's and the presenter view's.
+- A change to a deck saves much faster, most of all with many photos, and holds up your other decks far less: only what changed is written anew. A deck with a very large blank picture opens again after a change; before, it could be lost.
+- Slides starts at once however many decks it keeps, where a few hundred large ones used to keep it from opening. Ctrl+K catches up in the background: a second or two after a start, and about a second after you stop changing a deck. An agent's list of decks no longer opens each one.
+- Slides takes much less memory with many decks: the page of decks no longer opens each one for its cover, which is kept beside the deck and drawn again only when the deck or Slides changes.
+- An open deck stays light however long you work on it: each edit sends its windows only what changed, where it sent every earlier edit again. It matters most on a phone or another computer.
+- A deck opens with half the download, and a new version of it downloads next to nothing: the dots on the slides changed since the last version no longer fetch that version's whole file, which a deck of photos on a phone or another computer waited for.
+- Presenting a deck of photos, or comparing its versions, no longer takes more memory each time. A save that fails leaves no unfinished file beside the deck.
+- In a long session, a deck no longer goes back to “Opening…” now and then as you work: your place in the text, what you selected, the slide you're on and your Undo stay.
+- Moving through a long deck is quick: showing another slide no longer lays out every picture in the slide list again, which took about half a second a slide in a deck of 100.
+- A conversation with many slide cards stays quick while an agent edits: a card draws its slide again only while it is scrolled into view and only when its slide changed, and one that couldn't be drawn tries again instead of staying on "Drawing slide…".
+- Commenting on a changed deck, handing it to an agent, exporting it and saving a version take far less time on a long deck, and hold up your other decks less. Restoring a version takes less time too.
+- Typing on a slide with a picture as its background, and changing to one, no longer waits for the background, which the slide list also draws smoother.
+- A long deck saves as quickly after you or your agents have changed all of its slides as after one.
+- Dragging and typing in a long deck are smoother on screens of ordinary density.
+- Speaker notes can be written in any deck: one that never had notes, as many made by other programs, took none, and words typed on a slide just before them weren't saved either. Notes a damaged slide can't hold say so, and the rest is saved.
+- An agent's save that answers many comments is quick in a large library too: the library is written once for all of them. Deleting a deck no longer sends every deck and comment again to each open window.
+- Typing goes on in every deck while an agent exports a deck's slides as pictures; it could wait more than a second. Deleting the deck meanwhile no longer spoils the pictures.
+- Deleting slides from a long deck, and undoing it, no longer makes everyone wait: ten slides of a 150-slide template deck go several times faster, and Undo keeps far less in memory.
+- Undo of a deleted slide brings it back as it was: it no longer gains empty boxes or loses its links to other slides, and Redo takes it away again, where it said someone else had changed it.
+- Moving, pasting or deleting up to 1,000 things at once is saved, and so is its Undo. More than 500 was refused, and Try saving again sent the same again.
 - Undo takes back a row or column you added to a table also once you typed in it. It was refused as someone else's change, and so were undoing anything before it and deleting the slide.
 - Redo puts a copied, pasted or new thing back where it was, in its group and behind what was in front of it, rather than in front of everything.
 

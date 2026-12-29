@@ -163,7 +163,7 @@ export function setTransform(
 export { transformHost };
 
 /** Append a shape spec to the slide's shape tree; returns the new node id. */
-function appendShape(batch: OpBatch, part: string, xml: string): string {
+export function appendShape(batch: OpBatch, part: string, xml: string): string {
   const tree = spTreeOf(batch, part);
   const ext = tree.children.findIndex((c) => c.type === 'element' && c.local === 'extLst');
   return batch.insert({

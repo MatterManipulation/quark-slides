@@ -354,7 +354,7 @@ export class SlidePainter {
   }
 
   /**
-   * Step 2: paint the background again (one rectangle), first in the budgets, and drop the extra
+   * Step 2: paint the background again (one rectangle or picture), first in the budgets, and drop the extra
    * copies of the last frame.
    */
   #paintBackground(frame: Frame, root: SVGSVGElement, content: SVGElement): void {

@@ -97,7 +97,11 @@ export function savedPictureParts(pkg: PptxPackage): PptxPackage['parts'] {
     const knownOwner =
       owner?.kind === 'xml' && owner.xml.root.ns === NS.p && OWNERS.has(owner.xml.root.local);
     const relationships = elements(part.xml.root);
-    const used = knownOwner ? imageReferences(owner.xml.root, relationships.length) : null;
+    // Only an image relationship can go: an owner without one isn't read.
+    const used =
+      knownOwner && relationships.some((rel) => attr(rel, 'Type') === REL.image)
+        ? imageReferences(owner.xml.root, relationships.length)
+        : null;
     const dropped = new Set<string>();
     const imageTargets = new Map<string, string>();
     for (const rel of relationships) {

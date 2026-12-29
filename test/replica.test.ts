@@ -4,12 +4,14 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { notesText } from "../engine/core/src/automation/commands/notes-commands.ts";
 import { openStore } from "../engine/core/src/automation/commands/open-store.ts";
 import { packageForSave } from "../engine/core/src/automation/commands/save-repair.ts";
 import { TABLE_EDIT_URI } from "../engine/core/src/automation/commands/table-edit-marks.ts";
 import { createStoreAutomationHost } from "../engine/core/src/automation/server-host.ts";
 import { collaborationPort } from "../engine/core/src/editor/modules.ts";
 import {
+  canonicalPackageFingerprint,
   type PptxDocumentStore,
   type PptxPackage,
   presentationInfo,
@@ -17,6 +19,7 @@ import {
   type StoreChange,
   writePptx,
 } from "../engine/core/src/store/index.ts";
+import { withoutNotesMaster } from "../engine/fixtures/builder.ts";
 import type { Change, PersonEdit } from "../src/model.js";
 import { editsOf, slideMark, type ThingEdit, thingOps, thingsOf } from "../src/person-edits.js";
 import { DeckReplica, UNDO_REFUSED } from "../ui/replica.js";
@@ -99,6 +102,14 @@ function backendOver(bytes: Uint8Array) {
       );
       if ("unkept" in made) return made.unkept;
       if (made.ops.length) store.transact(made.ops, { label: "person", recordsHistory: false });
+      for (const edit of edits)
+        if (edit.kind === "notes")
+          host.execute({
+            operations: [
+              { op: "getSlide", key: { id: edit.slide } },
+              { op: "setSlideNotes", slide: { result: 0 }, text: edit.text },
+            ],
+          });
       return undefined;
     },
     /** An agent writes `text` into thing `n` of the slide. */
@@ -263,6 +274,27 @@ async function editorOver(bytes: Uint8Array) {
 }
 
 describe("the window's copy of a deck", () => {
+  it("takes the first note of a deck with no notes master, with the notes master it adds", () => {
+    const bytes = withoutNotesMaster(deckBytes());
+    const backend = backendOver(bytes);
+    const window = windowOver(bytes, backend);
+    window.types(0, "Board review");
+    const done = createStoreAutomationHost(backend.store).execute({
+      operations: [
+        { op: "getSlide", key: { id: backend.slide() } },
+        { op: "setSlideNotes", slide: { result: 0 }, text: "Say hello" },
+      ],
+    });
+    expect(done.ok).toBe(true);
+    window.follow();
+    expect(textOf(window.editor, 0)).toBe("Board review");
+    window.deliver();
+    const theirs = canonicalPackageFingerprint(backend.store.package);
+    expect(canonicalPackageFingerprint(window.replica.confirmed.package)).toBe(theirs);
+    expect(canonicalPackageFingerprint(window.editor.package)).toBe(theirs);
+    expect(notesText(window.editor.package, 0)).toBe("Say hello");
+  });
+
   it("reads typing as an edit of the thing's text, by the file's ids", () => {
     const bytes = deckBytes();
     const backend = backendOver(bytes);
@@ -334,6 +366,26 @@ describe("the window's copy of a deck", () => {
     expect(window.replica.redo()).toBe(true);
     window.deliver();
     expect(backend.textOf(0)).toBe("The person's title");
+  });
+
+  it("Undo takes back the first note of a deck with no notes master", () => {
+    const bytes = withoutNotesMaster(deckBytes());
+    const backend = backendOver(bytes);
+    const window = windowOver(bytes, backend);
+    const note = { kind: "notes" as const, slide: backend.slide() };
+    window.replica.act(
+      [{ ...note, text: "Say hello", expect: "" }],
+      [{ ...note, text: "", expect: "Say hello" }],
+    );
+    window.deliver();
+    expect(notesText(window.editor.package, 0)).toBe("Say hello");
+
+    expect(window.replica.undo()).toBe(true);
+    window.deliver();
+    expect(notesText(backend.store.package, 0)).toBe("");
+    expect(canonicalPackageFingerprint(window.editor.package)).toBe(
+      canonicalPackageFingerprint(backend.store.package),
+    );
   });
 
   it("Undo is refused when an agent changed the same thing since", () => {
