@@ -1,5 +1,9 @@
 // The palette index: decks by name first (newest first), then slides by their text opening the
 // deck at that slide; plus "Import a deck…" and "New deck" commands with no shortcuts.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, it } from "@effect/vitest";
 import { PALETTE_LIMITS } from "@matter/sdk";
 import * as Effect from "effect/Effect";
@@ -100,7 +104,7 @@ test("commands declare Import a deck… and New deck with no keyboard shortcuts"
   });
 });
 
-it.effect(
+it.live(
   "palette publishes decks and slide text live, opens a deck at the chosen slide, and New deck opens a new deck",
   () =>
     Effect.gen(function* () {
@@ -152,6 +156,66 @@ it.effect(
         view: "deck",
         props: { id: created.id },
       });
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.live(
+  "Slides starts and lists its decks before it has read them, and Ctrl+K finds them and their slides after",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* slides();
+      const older = yield* quark.agent.call(Tools.create, { name: "Older" });
+      const made = yield* quark.agent.call(Tools.create, { name: "Strategy" });
+      const layout = layoutId(made.layouts, "Title Only");
+      yield* edit(quark, older.deck, [{ op: "addSlide", layoutId: layout }]);
+      yield* edit(quark, made.deck, [
+        { op: "addSlide", layoutId: layout },
+        { op: "addSlide", layoutId: layout },
+      ]);
+      const [first] = (yield* quark.agent.call(Tools.outline, { deck: made.deck })).slides;
+      if (!first) throw new Error("Expected a slide");
+      yield* fill(quark, made.deck, first.id, "Executive summary");
+
+      // One deck's file can't be read until this test writes it, and the other's record is from
+      // before records kept a count. The new name tells this start's index from the last one's.
+      const file = join(quark.dataDir, "decks", made.deck, "deck.pptx");
+      const bytes = readFileSync(file);
+      rmSync(file);
+      execFileSync("mkfifo", [file]);
+      const library = join(quark.dataDir, "library.json");
+      const kept = JSON.parse(readFileSync(library, "utf8"));
+      for (const each of kept.data.decks) {
+        if (each.id === made.deck) each.name = "Strategy 2027";
+        else delete each.slideCount;
+      }
+      // Older decks fill the index with those two's slides: the first one's file never answers.
+      const at = "2020-01-01T00:00:00.000Z";
+      for (let n = 0; n < PALETTE_LIMITS.entries - 5; n++)
+        kept.data.decks.push({ id: `old${n}`, name: `Old ${n}`, at, slideCount: 1, versions: [] });
+      mkdirSync(join(quark.dataDir, "decks", "old0"));
+      execFileSync("mkfifo", [join(quark.dataDir, "decks", "old0", "deck.pptx")]);
+      writeFileSync(library, JSON.stringify(kept));
+      yield* quark.restart;
+      expect(
+        (yield* quark.agent.call(Tools.decks)).decks
+          .slice(0, 2)
+          .map(({ name, slides }) => [name, slides]),
+      ).toEqual([
+        ["Strategy 2027", 2],
+        ["Older", 1],
+      ]);
+
+      yield* Effect.promise(() => writeFile(file, bytes));
+      const found = () =>
+        quark.palette.entries.find((entry) => entry.id === `slide:${made.deck}:${first.id}`);
+      for (let tries = 0; tries < 600 && !found()?.detail?.includes("2027"); tries++)
+        yield* Effect.sleep("50 millis");
+      expect(found()).toMatchObject({
+        title: "Executive summary",
+        detail: "Strategy 2027 · Slide 1",
+      });
+      expect(quark.palette.entries.map((entry) => entry.title)).toContain("Older");
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );
