@@ -97,7 +97,7 @@ export function savedPictureParts(pkg: PptxPackage): PptxPackage['parts'] {
     const knownOwner =
       owner?.kind === 'xml' && owner.xml.root.ns === NS.p && OWNERS.has(owner.xml.root.local);
     const relationships = elements(part.xml.root);
-    // Only an image relationship can go: a slide without one isn't read.
+    // Only an image relationship can go: an owner without one isn't read.
     const used =
       knownOwner && relationships.some((rel) => attr(rel, 'Type') === REL.image)
         ? imageReferences(owner.xml.root, relationships.length)

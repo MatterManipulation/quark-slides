@@ -3,7 +3,7 @@
 import { randomFillSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { crc32 } from "node:zlib";
-import { unzipSync, Zip, ZipDeflate, zipSync } from "fflate";
+import { strFromU8, strToU8, unzipSync, Zip, ZipDeflate, zipSync } from "fflate";
 import { expect, it } from "vitest";
 import { openStore } from "../engine/core/src/automation/commands/open-store.ts";
 import { packageForSave } from "../engine/core/src/automation/commands/save-repair.ts";
@@ -43,8 +43,16 @@ const moved = (bytes: Uint8Array) => {
 };
 
 // A save leaves out a picture no slide shows, and its relationship; the store keeps both.
-it("a picture deleted, saved and brought back is in the next save", () => {
-  const read = readPptx(deck);
+it("a picture deleted, saved and brought back is in the next save, every other part as it was", () => {
+  // The deck's XML as another program spells it, which the engine's writer wouldn't.
+  const before = Object.fromEntries(
+    Object.entries(unzipSync(deck)).map(([name, bytes]) => [
+      name,
+      /\.(xml|rels)$/.test(name) ? strToU8(strFromU8(bytes).replaceAll("/>", " />")) : bytes,
+    ]),
+  );
+  const file = zipSync(before);
+  const read = readPptx(file);
   if (!read.ok) throw new Error(`The deck didn't open: ${read.error.reason}`);
   const store = openStore(read.pkg);
   const part = `/${slide}`;
@@ -54,8 +62,12 @@ it("a picture deleted, saved and brought back is in the next save", () => {
     each.type === "element" && each.kind === "pic" ? [{ each, index }] : [],
   );
   store.transact(pictures.map(({ each }) => ({ op: "removeNode", part, node: each.id })));
-  const without = writeKeeping(opened(read.pkg, deck), packageForSave(store.package));
+  const without = writeKeeping(opened(read.pkg, file), packageForSave(store.package));
   expect(unzipSync(without.bytes)[picture]).toBeUndefined();
+  // The next save copies the changed slide's entry from this one, whatever it holds.
+  const entries = new Map(without.saved.entries).set(part, strToU8("copied"));
+  const next = writeKeeping({ ...without.saved, entries }, packageForSave(store.package));
+  expect(strFromU8(unzipSync(next.bytes)[slide])).toBe("copied");
 
   store.transact(
     pictures.map(({ each, index }) => ({
@@ -67,7 +79,6 @@ it("a picture deleted, saved and brought back is in the next save", () => {
     })),
   );
   const back = unzipSync(writeKeeping(without.saved, packageForSave(store.package)).bytes);
-  const before = unzipSync(deck);
   expect(Object.keys(back).sort()).toEqual(Object.keys(before).sort());
   expect(
     Object.keys(back).filter((name) => Buffer.compare(back[name], before[name]) !== 0),

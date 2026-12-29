@@ -11,8 +11,9 @@ import {
   writePptx,
 } from "../engine/core/src/store/index.ts";
 
-/** A package as it was read or last saved, with each part's entry in that file. The package is
- * persistent: a part no change touched is the same object in every later package. */
+/** A package as it was read or last saved, with each part's entry in that file, or the one from
+ * before if that file has the part written otherwise. The package is persistent: a part no change
+ * touched is the same object in every later package. */
 export interface Opened {
   readonly pkg: PptxPackage;
   readonly entries: ReadonlyMap<string, ZipContent>;
@@ -57,7 +58,8 @@ export const writeKeeping = (
     const name = normalizePartName(entry);
     if (name.ok) entries.set(name.partName, packed);
   }
-  // A part of `pkg` written otherwise keeps the entry it had, copied so the old file can go.
+  // An XML part of `pkg` written otherwise keeps the entry it had, copied so the old file can go.
+  // A picture left out has none: it is packed again from its bytes.
   for (const [name, part] of from.pkg.parts) {
     const had = from.entries.get(name);
     if (part.kind !== "xml" || !had || parts.get(name) === part || pkg.parts.get(name) !== part)
