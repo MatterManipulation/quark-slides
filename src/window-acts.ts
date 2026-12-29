@@ -6,9 +6,10 @@
 import { Person } from "@matter/sdk/backend";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
+import * as Semaphore from "effect/Semaphore";
 import { notesText } from "../engine/core/src/automation/commands/notes-commands.ts";
 import type { AutomationHost } from "../engine/core/src/automation/index.ts";
-import { presentationInfo } from "../engine/core/src/store/index.ts";
+import { presentationInfo, readPptx } from "../engine/core/src/store/index.ts";
 import {
   commit,
   commitOnce,
@@ -23,7 +24,7 @@ import {
 import { EditUnkept, type UnkeptWhy, VersionNotFound } from "./errors.js";
 import { SlidesLibrary } from "./library.js";
 import type { PersonEdit } from "./model.js";
-import { slideMark, type ThingEdit, thingOps } from "./person-edits.js";
+import { slideMark, slideMarks, type ThingEdit, thingOps } from "./person-edits.js";
 
 /** Who the window's acts are by, as comments and versions say it. */
 export const PERSON = "You";
@@ -76,8 +77,9 @@ const renameSlide = (live: Live, made: string, as: string) => {
 /** A slide's id is a number PowerPoint takes (256 up to 2^31 − 1). */
 const isSlideId = (id: string) => /^\d+$/.test(id) && Number(id) >= 256 && Number(id) < 2 ** 31;
 
-/** Applies the person's edits in order on the deck's store, inside `commit`: the first that
- * can't keep refuses the rest, the earlier ones staying. */
+/** Applies the person's edits in order on the deck's store, inside `commit`. An edit of a thing
+ * that can't keep refuses itself alone: words typed before or after it stay. A slide's edit that
+ * can't keep refuses the rest too, which may be of that slide. Answers the first refusal. */
 const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string, string>) => {
   const run = (ops: Parameters<Live["store"]["transact"]>[0]) => {
     if (ops.length === 0) return;
@@ -86,21 +88,23 @@ const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string,
   };
   // Runs of thing edits go as one transaction.
   let things: ThingEdit[] = [];
-  const flush = (): Why | undefined => {
-    if (things.length === 0) return undefined;
-    const made = thingOps(live.store.package, things);
+  let refused: Why | undefined;
+  const keep = (some: readonly ThingEdit[]) => {
+    const made = thingOps(live.store.package, some);
+    if (!("unkept" in made)) run(made.ops);
+    else if (some.length > 1) for (const edit of some) keep([edit]);
+    else refused ??= made.unkept;
+  };
+  const flush = () => {
+    keep(things);
     things = [];
-    if ("unkept" in made) return made.unkept;
-    run(made.ops);
-    return undefined;
   };
   for (const edit of edits) {
     if (edit.kind === "thing") {
       things.push(edit);
       continue;
     }
-    const stopped = flush();
-    if (stopped) return stopped;
+    flush();
     const ids = slideIds(live);
     if (edit.kind === "add") {
       if (ids.includes(edit.as)) continue;
@@ -177,7 +181,8 @@ const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string,
       }
     }
   }
-  return flush();
+  flush();
+  return refused;
 };
 
 export const makeWindowActs = (open: Open) =>
@@ -211,8 +216,9 @@ export const makeWindowActs = (open: Open) =>
           ),
         ),
       );
-      if (done.unkept) return yield* new EditUnkept({ why: done.unkept });
-      return { revision: done.revision };
+      const { epoch, revision } = done;
+      if (done.unkept) return yield* new EditUnkept({ why: done.unkept, epoch, revision });
+      return { epoch, revision };
     });
 
     const saveVersion = Effect.fn(function* ({ deck: ref, note }: { deck: string; note?: string }) {
@@ -236,6 +242,27 @@ export const makeWindowActs = (open: Open) =>
       return { path: versionFile(folder(deck.id), n) };
     });
 
+    /** Each deck's marks of the version last asked for, which never change: worked out one at a
+     * time, off the library's lane, so windows that ask together read the file once. */
+    const marked = new Map<string, { version: number; marks: Record<string, string> }>();
+    const marking = yield* Semaphore.make(1);
+    const versionMarks = Effect.fn(function* ({
+      deck: ref,
+      version: n,
+    }: {
+      deck: string;
+      version: number;
+    }) {
+      const deck = yield* find(ref);
+      const known = marked.get(deck.id);
+      if (known?.version === n) return known.marks;
+      const read = readPptx(yield* readVersionBytes(deck, n));
+      if (!read.ok) return yield* new VersionNotFound({ deck: deck.id, version: n });
+      const marks = slideMarks(read.pkg);
+      marked.set(deck.id, { version: n, marks });
+      return marks;
+    }, marking.withPermit);
+
     const restore = Effect.fn(function* ({
       deck: ref,
       version: n,
@@ -253,5 +280,5 @@ export const makeWindowActs = (open: Open) =>
       return yield* restoreDeck(open, deck, n, bytes, PERSON);
     });
 
-    return { edit, saveVersion, version, restore };
+    return { edit, saveVersion, version, versionMarks, restore };
   });
