@@ -5,10 +5,15 @@
 // edit, which it must not set back.
 import { Person } from "@matter/sdk/backend";
 import * as Effect from "effect/Effect";
-import * as Ref from "effect/Ref";
 import { notesText } from "../engine/core/src/automation/commands/notes-commands.ts";
+import { OpBatch } from "../engine/core/src/automation/commands/op-batch.ts";
+import { packageForSave } from "../engine/core/src/automation/commands/save-repair.ts";
+import { deleteSlidesAt } from "../engine/core/src/automation/commands/slide-commands.ts";
+import { importSlides } from "../engine/core/src/automation/commands/slide-import.ts";
+import { normalizePresentation } from "../engine/core/src/automation/commands/slide-sections.ts";
 import type { AutomationHost } from "../engine/core/src/automation/index.ts";
-import { presentationInfo } from "../engine/core/src/store/index.ts";
+import { type PptxPackage, presentationInfo } from "../engine/core/src/store/index.ts";
+import { savedPictureParts } from "../engine/core/src/store/package/saved-pictures.ts";
 import {
   commit,
   commitOnce,
@@ -32,20 +37,27 @@ const _COVER_WIDTH = 480;
 
 type Why = typeof UnkeptWhy.Type;
 
-/** Deleted slides of this run, by id, so Undo brings one back whole, its id and comments
- * kept: each as the one-slide deck the engine exports. */
-export type Trash = Ref.Ref<ReadonlyMap<string, string>>;
-export const makeTrash = Ref.make<ReadonlyMap<string, string>>(new Map());
-
 const slideIds = (live: Live) =>
   presentationInfo(live.store.package).slides.map((slide) => slide.sldId);
 
-/** Runs one op on the slide `id` (its `slide`, or `slides` for an export), which the deck
- * takes: a refusal is a bug, and fails the change whole. */
+/** The deck with the slide `id` alone, sharing its parts with `pkg`, for Undo to bring back. */
+const withOnly = (pkg: PptxPackage, id: string): PptxPackage => {
+  const batch = new OpBatch(pkg);
+  normalizePresentation(batch);
+  const others = presentationInfo(batch.pkg).slides.flatMap(({ sldId }, at) =>
+    sldId === id ? [] : [at],
+  );
+  if (others.length > 0) deleteSlidesAt(batch, others.reverse());
+  // As a save writes it: no emptied comment list, which can't be brought back, and no picture
+  // replaced since. An edited package reads through the deck's own: a map apart lets it go.
+  return { parts: new Map(savedPictureParts(packageForSave(batch.pkg))) };
+};
+
+/** Runs one op on the slide `id`, which the deck takes: a refusal is a bug, and fails the
+ * change whole. */
 const onSlide = (host: AutomationHost, id: string, op: Record<string, unknown>) => {
-  const target = op.op === "exportSlides" ? { slides: [{ result: 0 }] } : { slide: { result: 0 } };
   const done = host.execute({
-    operations: [{ op: "getSlide", key: { id } }, { ...op, ...target } as never],
+    operations: [{ op: "getSlide", key: { id } }, { ...op, slide: { result: 0 } } as never],
   });
   if (!done.ok)
     throw new Error(
@@ -78,7 +90,7 @@ const isSlideId = (id: string) => /^\d+$/.test(id) && Number(id) >= 256 && Numbe
 
 /** Applies the person's edits in order on the deck's store, inside `commit`: the first that
  * can't keep refuses the rest, the earlier ones staying. */
-const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string, string>) => {
+const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string, PptxPackage>) => {
   const run = (ops: Parameters<Live["store"]["transact"]>[0]) => {
     if (ops.length === 0) return;
     const done = live.store.transact(ops, { label: "person", recordsHistory: false });
@@ -133,9 +145,7 @@ const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string,
         if (at < 0) break;
         if (edit.expect !== undefined && slideMark(live.store.package, edit.slide) !== edit.expect)
           return "changed";
-        const exported = onSlide(live.host, edit.slide, { op: "exportSlides" });
-        if (exported?.status === "ok" && exported.value.kind === "base64")
-          trash.set(edit.slide, exported.value.base64);
+        trash.set(edit.slide, withOnly(live.store.package, edit.slide));
         onSlide(live.host, edit.slide, { op: "deleteSlide" });
         break;
       }
@@ -156,20 +166,15 @@ const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string,
         }
         const kept = trash.get(edit.slide);
         if (!kept) return "lost";
-        const after = ids[Math.min(edit.at, ids.length) - 1];
-        const done = live.host.execute({
-          operations: [
-            {
-              op: "insertSlides",
-              base64: kept,
-              options: {
-                formatting: "useDestinationTheme",
-                ...(after ? { targetSlideId: after } : {}),
-              },
-            },
-          ],
+        const batch = live.batch();
+        normalizePresentation(batch);
+        importSlides(batch, {
+          source: kept,
+          slides: [0],
+          after: Math.min(edit.at, ids.length) - 1,
+          formatting: "useDestinationTheme",
         });
-        if (!done.ok) throw new Error("A deleted slide didn't come back");
+        run(batch.ops);
         const made = slideIds(live).find((id) => !ids.includes(id));
         if (made) renameSlide(live, made, edit.slide);
         trash.delete(edit.slide);
@@ -182,14 +187,11 @@ const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string,
 
 export const makeWindowActs = (open: Open) =>
   Effect.gen(function* () {
-    /** Each deck's slides the person deleted this run, by slide id, for Undo to bring back: a
-     * deck and its duplicate share slide ids. */
-    const trashes = new Map<string, Map<string, string>>();
     const trashOf = (deck: string) => {
-      const known = trashes.get(deck);
+      const known = open.trashes.get(deck);
       if (known) return known;
-      const made = new Map<string, string>();
-      trashes.set(deck, made);
+      const made = new Map<string, PptxPackage>();
+      open.trashes.set(deck, made);
       return made;
     };
     const { serial, folder } = yield* SlidesLibrary;

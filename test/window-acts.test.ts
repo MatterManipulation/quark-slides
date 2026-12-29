@@ -9,12 +9,23 @@ import { expect, it } from "@effect/vitest";
 import { runQuark } from "@matter/testing";
 import * as Effect from "effect/Effect";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
+import { notesText } from "../engine/core/src/automation/commands/notes-commands.ts";
 import { openStore } from "../engine/core/src/automation/commands/open-store.ts";
-import { presentationInfo, readPptx } from "../engine/core/src/store/index.ts";
+import {
+  presentationInfo,
+  readPptx,
+  relationshipsOf,
+  serializeXmlPart,
+} from "../engine/core/src/store/index.ts";
 import { partNow, thingsOf } from "../src/person-edits.js";
 import { Decks, Tools } from "../src/service.js";
 import { addSteps, duplicateSteps } from "../ui/slide-steps.js";
-import { edit, fill, layoutId, quarkFolder, scratch } from "./support.js";
+import { edit, fill, fixture, layoutId, quarkFolder, scratch } from "./support.js";
+
+const PIXEL_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64",
+);
 
 const yes = () => runQuark({ folder: quarkFolder, answer: () => "confirmed" });
 
@@ -411,6 +422,73 @@ it.effect(
         })
         .pipe(Effect.flip);
       expect(refused).toMatchObject({ code: "EDIT_UNKEPT", why: "taken" });
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+/** Everything the slide `id` holds in its deck's file: its place, notes, and each part it names
+ * (its chart with the workbook, pictures, its comments' words), by what the part is. */
+const heldBy = (pkg: Parameters<typeof thingsOf>[0], id: string) => {
+  const at = presentationInfo(pkg).slides.findIndex((slide) => slide.sldId === id);
+  const named = (part: string): [string, unknown][] =>
+    relationshipsOf(pkg, part).flatMap(({ type, target }): [string, unknown][] => {
+      const kind = type.split("/").at(-1) ?? "";
+      const held = target ? pkg.parts.get(target) : undefined;
+      if (!target || !held || ["slideLayout", "notesSlide"].includes(kind)) return [];
+      const inside =
+        held.kind === "xml"
+          ? serializeXmlPart(held.xml).replace(/<[^>]*>/g, "")
+          : Buffer.from(held.bytes).toString("hex");
+      return [[kind, inside], ...named(target)];
+    });
+  return { at, notes: notesText(pkg, at), parts: named(partOf(pkg, id)) };
+};
+
+it.effect(
+  "a slide deleted and brought back has its place, notes, chart with its workbook, picture and comments",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const picture = join(yield* scratch, "dot.png");
+      yield* Effect.promise(() => writeFile(picture, PIXEL_PNG));
+      const { id: deck } = yield* quark.call(Decks.importFile, {
+        path: fixture("slide-structure.pptx"),
+      });
+      const [slide = "", next = ""] = (yield* quark.agent.call(Tools.outline, {
+        deck,
+      })).slides.map((each) => each.id);
+      yield* edit(quark, deck, [
+        { op: "getSlide", key: { id: slide } },
+        { op: "setSlideNotes", slide: { result: 0 }, text: "Say this slowly" },
+        {
+          op: "addShape",
+          container: { result: 0 },
+          shape: { kind: "picture", path: picture },
+        },
+      ]);
+      const before = heldBy(yield* shown(quark, deck), slide);
+      expect(before.parts.map(([kind]) => kind).sort()).toEqual([
+        "chart",
+        "comments",
+        "image",
+        "package",
+      ]);
+
+      yield* quark.call(Decks.edit, {
+        deck,
+        changeId: "gone",
+        edits: [{ kind: "delete", slide }],
+      });
+      const without = yield* shown(quark, deck);
+      expect(presentationInfo(without).slides[0]?.sldId).toBe(next);
+      expect([...without.parts.keys()].filter((name) => name.includes("/charts/"))).toEqual([]);
+
+      yield* quark.call(Decks.edit, {
+        deck,
+        changeId: "back",
+        edits: [{ kind: "restore", slide, at: 0 }],
+      });
+      expect(heldBy(yield* shown(quark, deck), slide)).toEqual(before);
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );
