@@ -133,8 +133,13 @@ const AppliedChangesJson = Schema.fromJsonString(Schema.Array(AppliedChangeSchem
 const writeWhole = (path: string, bytes: Uint8Array) =>
   Effect.promise(async () => {
     const part = `${path}.${randomUUID()}.part`;
-    await writeFile(part, bytes);
-    await rename(part, path);
+    try {
+      await writeFile(part, bytes);
+      await rename(part, path);
+    } catch (error) {
+      await rm(part, { force: true }).catch(() => {});
+      throw error;
+    }
   });
 
 /** A deck by its id, or by a name only it has. */
