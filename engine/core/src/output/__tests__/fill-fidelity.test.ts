@@ -852,6 +852,41 @@ describe('paint', () => {
     expect(bg.querySelectorAll('image').length).toBe(80);
   });
 
+  test('a stretched background is an image, and tiles past the budget stay a pattern', () => {
+    const paint = (mode: string, tile: number) => {
+      const r = readPptx(
+        buildPptx({
+          slides: [
+            {
+              layout: 'blank',
+              rels: IMG_REL,
+              background: `<p:bg><p:bgPr><a:blipFill><a:blip r:embed="rIdImg"/>${mode}</a:blipFill><a:effectLst/></p:bgPr></p:bg>`,
+              shapes: '',
+            },
+          ],
+        })
+      );
+      if (!r.ok) throw new Error('open failed');
+      const layout = layoutSlide(resolveSlide(r.pkg, 0)!, createFixedMeasurer());
+      return paintSlide(doc, layout, {
+        images: () => 'blob:test',
+        imageSize: () => ({ cx: tile, cy: tile }),
+        idPrefix: 't',
+      });
+    };
+    const stretched = paint('<a:stretch><a:fillRect l="-10000" t="20000"/></a:stretch>', 914_400);
+    expect(stretched.querySelector('pattern')).toBeNull();
+    const image = stretched.querySelector('svg[data-kind="background"] > image')!;
+    const box = ['x', 'y', 'width', 'height'].map((k) => Number(image.getAttribute(k)));
+    expect(box).toEqual([-1_219_200, 1_371_600, 13_411_200, 5_486_400]);
+    // Tiles of 76_200 are 160 × 90 on the slide: more than one paint draws as images.
+    const tiled = paint('<a:tile sx="100000" sy="100000" algn="tl"/>', 76_200);
+    expect(tiled.querySelector('rect[data-kind="background"]')!.getAttribute('fill')).toMatch(
+      /^url\(#t-/
+    );
+    expect(tiled.querySelectorAll('pattern').length).toBe(1);
+  });
+
   test('tile placements cover the area once and stop at the image budget', () => {
     const g = { x: -100, y: 0, width: 400, height: 300, flipX: true, flipY: false };
     const tiles = tilePlacements(g, { x0: 0, y0: 0, x1: 1000, y1: 300 }, 100)!;

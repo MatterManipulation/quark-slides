@@ -1,11 +1,13 @@
 // What an agent meets making a deck: named steps and the ids they answer, refusals that say
 // what an operation takes, reads that show colours and cells, and the deck-wide acts.
-import { readdir, readFile, stat } from "node:fs/promises";
+import { randomFillSync } from "node:crypto";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { unzipSync } from "fflate";
+import { PNG } from "pngjs";
 import { EditRefused } from "../src/errors.js";
 import { Pages, Tools } from "../src/service.js";
 import { fixture, layoutId, type Running, readAll, scratch, slides } from "./support.js";
@@ -496,6 +498,96 @@ it.effect(
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );
+
+it.effect(
+  "pictures of every slide are of the deck as it was asked for, though it is edited and deleted meanwhile, and stop when given up",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* slides("confirmed");
+      const folder = yield* scratch;
+      const { deck, layouts, slide } = yield* blankSlide(quark, "Shots");
+      // Too large to go inside a slide's SVG: the page reads it from a file.
+      const photo = join(folder, "photo.png");
+      const png = new PNG({ width: 1000, height: 800 });
+      randomFillSync(png.data);
+      yield* Effect.promise(() => writeFile(photo, PNG.sync.write(png, { deflateLevel: 0 })));
+      const words = (text: string) => ({
+        op: "addShape",
+        container: { ref: "s" },
+        shape: { kind: "textBox", text },
+        box: { left: 20, top: 20, width: 400 },
+      });
+      const added = yield* quark.agent.call(Tools.edit, {
+        deck,
+        read: yield* readAll(quark, deck),
+        operations: [
+          { op: "addSlide", layoutId: layoutId(layouts, "Blank"), ref: "s" },
+          { op: "addShape", container: { ref: "s" }, shape: { kind: "picture", path: photo } },
+          words("Asked"),
+        ] as never,
+      });
+      const last = added.results?.s as string;
+      const exporting = (name: string) =>
+        Effect.forkChild(
+          quark.agent.call(Tools.export, { deck, as: "png", path: join(folder, name) }),
+        );
+      const asked = Effect.map(
+        quark.until(Pages.asks, ({ pictures }) => pictures.length > 0),
+        ({ pictures }) => pictures[0],
+      );
+
+      // Writing over a file asks the person, which makes the call a task: cancelled, it stops.
+      const stopped = join(folder, "stopped");
+      yield* Effect.promise(() => mkdir(stopped));
+      yield* writePng(stopped, "01.png", WIDE);
+      const begun = yield* quark.agent.mcp("matter_slides_export", {
+        deck,
+        as: "png",
+        path: stopped,
+        replace: true,
+      });
+      const { task } = JSON.parse(begun.content[0]?.type === "text" ? begun.content[0].text : "");
+      const given = yield* asked;
+      yield* quark.call(Pages.drew, { ask: given?.id ?? "", png: PIXEL });
+      yield* quark.until(
+        Pages.asks,
+        ({ pictures }) => pictures.length > 0 && pictures[0]?.id !== given?.id,
+      );
+      yield* quark.cancelTask(task);
+      yield* quark.until(Pages.asks, ({ pictures }) => pictures.length === 0);
+      expect(yield* Effect.promise(() => readdir(stopped))).toEqual(["01.png"]);
+
+      const every = yield* exporting("all");
+      const first = yield* asked;
+      yield* quark.agent.call(Tools.edit, {
+        deck,
+        read: yield* readAll(quark, deck),
+        operations: [
+          { op: "getSlide", key: { id: last }, ref: "s" },
+          words("Later"),
+          { op: "getSlide", key: { id: slide }, ref: "gone" },
+          { op: "deleteSlide", slide: { ref: "gone" } },
+        ] as never,
+      });
+      yield* quark.agent.call(Tools.remove, { deck });
+      yield* quark.call(Pages.drew, { ask: first?.id ?? "", png: PIXEL });
+      const { pictures } = yield* quark.until(
+        Pages.asks,
+        ({ pictures }) => pictures.length > 0 && pictures[0]?.id !== first?.id,
+      );
+      expect(pictures[0]?.svg).toContain("Asked");
+      expect(pictures[0]?.svg).not.toContain("Later");
+      const file = pictures[0]?.pictures[0]?.path ?? "";
+      expect((yield* Effect.promise(() => stat(file))).size).toBeGreaterThan(2 * 1024 * 1024);
+      yield* quark.call(Pages.drew, { ask: pictures[0]?.id ?? "", png: PIXEL });
+      expect(yield* Fiber.join(every)).toMatchObject({ pictures: 2 });
+      expect(yield* Effect.promise(() => readdir(join(folder, "all")))).toHaveLength(2);
+      // Nothing of the export or the deck stays behind.
+      expect(yield* Effect.promise(() => readdir(join(quark.dataDir, "decks")))).toEqual([]);
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
 it.effect(
   "look and read say when text fits here with less room than PowerPoint may need",
   () =>

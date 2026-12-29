@@ -5,7 +5,7 @@
 // viewProps, tableStyles, one theme, one master, title and blank layouts, slides, and optional
 // notes and media. Slide content is supplied as `p:spTree` children XML.
 
-import { zipSync, strToU8 } from 'fflate';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 
 export const NS_DECL =
   'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ' +
@@ -588,3 +588,17 @@ export function cell(text: string, o: { attrs?: string; tcPrAttrs?: string; tcPr
 }
 
 export const solid = (hex: string): string => `<a:solidFill><a:srgbClr val="${hex}"/></a:solidFill>`;
+
+/** `bytes` with no notes master, as a deck whose author never wrote notes. No slide may have notes. */
+export function withoutNotesMaster(bytes: Uint8Array): Uint8Array {
+  const files = unzipSync(bytes);
+  for (const name of Object.keys(files))
+    if (name.startsWith('ppt/notesMasters/') || name === 'ppt/theme/theme2.xml') delete files[name];
+  const patch = (name: string, gone: RegExp) => {
+    files[name] = strToU8(strFromU8(files[name]!).replace(gone, ''));
+  };
+  patch('[Content_Types].xml', /<Override PartName="\/ppt\/(notesMasters\/|theme\/theme2)[^>]*>/g);
+  patch('ppt/_rels/presentation.xml.rels', /<Relationship [^>]*\/notesMaster"[^>]*>/);
+  patch('ppt/presentation.xml', /<p:notesMasterIdLst>.*?<\/p:notesMasterIdLst>/);
+  return zipSync(files);
+}

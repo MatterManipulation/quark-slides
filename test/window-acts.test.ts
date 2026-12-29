@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "@effect/vitest";
+import { expect, it, vi } from "@effect/vitest";
 import { runQuark } from "@matter/testing";
 import * as Effect from "effect/Effect";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
@@ -18,9 +18,12 @@ import {
   relationshipsOf,
   serializeXmlPart,
 } from "../engine/core/src/store/index.ts";
+import { withoutNotesMaster } from "../engine/fixtures/builder.ts";
 import { packageIntegrity } from "../engine/fixtures/package-integrity.ts";
-import { partNow, slideMark, thingsOf } from "../src/person-edits.js";
+import { nextEpoch } from "../src/decks.js";
+import { partNow, slideMark, slideMarks, thingsOf } from "../src/person-edits.js";
 import { Decks, Tools } from "../src/service.js";
+import { outbox, type Send } from "../ui/outbox.js";
 import { addSteps, deleteSteps, duplicateSteps } from "../ui/slide-steps.js";
 import { edit, fill, fixture, layoutId, quarkFolder, scratch } from "./support.js";
 
@@ -30,6 +33,14 @@ const PIXEL_PNG = Buffer.from(
 );
 
 const yes = () => runQuark({ folder: quarkFolder, answer: () => "confirmed" });
+
+it("names each store after the last, even when the clock is set back", () => {
+  const first = nextEpoch();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() - 3_600_000);
+  const next = [nextEpoch(), nextEpoch()];
+  clock.mockRestore();
+  expect([first, ...next].sort()).toEqual([first, ...next]);
+});
 
 /** A deck of three slides with titles, and the window's view of its first slide. */
 const threeSlides = (quark: Effect.Success<ReturnType<typeof yes>>) =>
@@ -113,12 +124,17 @@ it.effect(
       expect(after.things[0]?.text).toBe("Board review");
 
       // An agent writes the same title, then the window's call goes again (its answer was
-      // lost): it answers as the first time and sets nothing, even after a restart.
+      // lost): it sets nothing, even after a restart, and answers where the deck is now.
       yield* fill(quark, deck, first, "The agent's title");
+      const live = yield* quark.follow(Decks.deck, { deck });
+      const { epoch, revision } = yield* live.until((value) => value.revision > once.revision);
       const twice = yield* quark.call(Decks.edit, { deck, changeId: "typed-1", edits });
-      expect(twice.revision).toBe(once.revision);
+      expect(twice).toEqual({ epoch, revision });
+      expect(epoch).toBe(once.epoch);
       yield* quark.restart;
-      yield* quark.call(Decks.edit, { deck, changeId: "typed-1", edits });
+      const later = yield* quark.call(Decks.edit, { deck, changeId: "typed-1", edits });
+      expect(later.epoch > epoch).toBe(true);
+      expect(later.revision).toBe(0);
       expect((yield* quark.agent.call(Tools.read, { deck, slide: first })).things[0]?.text).toBe(
         "The agent's title",
       );
@@ -131,6 +147,109 @@ it.effect(
       expect(again).toMatchObject({ code: "EDIT_UNKEPT", why: "changed" });
       const kept = yield* quark.agent.call(Tools.read, { deck, slide: first });
       expect(kept.things[0]?.text).toBe("The agent's title");
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "words typed before and after an edit of a thing that is gone stay, and that edit alone is refused",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const { deck, slides } = yield* threeSlides(quark);
+      const typed = (slide: string | undefined, words: string, thing?: string) =>
+        Effect.gen(function* () {
+          if (!slide) throw new Error("slides");
+          const [title] = (yield* quark.agent.call(Tools.read, { deck, slide })).things;
+          if (!title) throw new Error("a title");
+          const pkg = yield* shown(quark, deck);
+          const now = partNow(pkg, { slide, thing: title.id, aspect: "text" });
+          const to = JSON.parse(JSON.stringify(now).replace(/Slide \d/, words));
+          return {
+            kind: "thing" as const,
+            slide,
+            thing: thing ?? title.id,
+            aspect: "text" as const,
+            to,
+          };
+        });
+      const edits = [
+        yield* typed(slides[0], "Before it"),
+        yield* typed(slides[1], "Nowhere", "999"),
+        yield* typed(slides[2], "After it"),
+      ];
+      const refused = yield* quark
+        .call(Decks.edit, { deck, changeId: "around", edits })
+        .pipe(Effect.flip);
+      expect(refused).toMatchObject({ code: "EDIT_UNKEPT", why: "thing-gone" });
+      const { slides: now } = yield* quark.agent.call(Tools.outline, { deck });
+      expect(now.map((slide) => slide.title)).toEqual(["Before it", "Slide 2", "After it"]);
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "a gesture of more than 500 things goes out as one batch, set once though its answer is lost, and its Undo leaves only what someone changed",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const { deck, slides } = yield* threeSlides(quark);
+      const slide = slides[0] ?? "";
+      const things = Effect.map(shown(quark, deck), (pkg) => thingsOf(pkg, partOf(pkg, slide)));
+      const id = (yield* things)[0]?.id ?? "";
+      const title = partNow(yield* shown(quark, deck), { slide, thing: id, aspect: "whole" });
+      const pasted = Array.from({ length: 600 }, (_, at) => ({
+        kind: "thing" as const,
+        slide,
+        thing: String(1000 + at),
+        aspect: "whole" as const,
+        at: 1 + at,
+        to: JSON.parse(JSON.stringify(title).replace(`"value":"${id}"`, `"value":"${1000 + at}"`)),
+      }));
+
+      // The first answer is lost on its way, after the deck took the batch.
+      const run = Effect.runPromiseWith(yield* Effect.context<never>());
+      const asked: Parameters<Send>[0][] = [];
+      const send: Send = async (input) => {
+        asked.push(input);
+        const ran = await run(
+          quark.call(Decks.edit, input).pipe(
+            Effect.match({
+              onSuccess: (value) => ({ outcome: "answered" as const, ok: true as const, value }),
+              onFailure: (problem) => ({
+                outcome: "answered" as const,
+                ok: false as const,
+                problem,
+              }),
+            }),
+          ),
+        );
+        return asked.length === 1
+          ? { outcome: "unknown", problem: { message: "The call was cut." } as never }
+          : ran;
+      };
+      outbox.reset();
+      outbox.put("here", deck, pasted, send);
+      yield* Effect.promise(() =>
+        vi.waitFor(() => {
+          const { out, waiting } = outbox.lane("here", deck);
+          expect([out, waiting]).toEqual([undefined, []]);
+        }, 60_000),
+      );
+      expect(outbox.lane("here", deck).refused).toBeUndefined();
+      expect(asked.map(({ edits }) => edits.length)).toEqual([600, 600]);
+      expect(asked[1]?.changeId).toBe(asked[0]?.changeId);
+      expect(yield* things).toHaveLength(601);
+
+      // Someone else changes the last thing: the Undo takes all the others away.
+      const last = { kind: "thing" as const, slide, thing: "1599", aspect: "text" as const };
+      yield* quark.call(Decks.edit, { deck, changeId: "else", edits: [{ ...last, to: null }] });
+      const undo = pasted.map(({ at: _at, to, ...rest }) => ({ ...rest, to: null, expect: to }));
+      const refused = yield* quark
+        .call(Decks.edit, { deck, changeId: "undo-1", edits: undo })
+        .pipe(Effect.flip);
+      expect(refused).toMatchObject({ code: "EDIT_UNKEPT", why: "changed" });
+      expect((yield* things).map((each) => each.id)).toEqual([id, "1599"]);
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );
@@ -208,6 +327,91 @@ it.effect(
         })
         .pipe(Effect.flip);
       expect(stale).toMatchObject({ code: "EDIT_UNKEPT", why: "changed" });
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "the first note in a deck with no notes master is kept with the words typed beside it, and undone",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const made = yield* threeSlides(quark);
+      const file = join(yield* scratch, "bare.pptx");
+      const bytes = readFileSync(join(quark.dataDir, "decks", made.deck, "deck.pptx"));
+      yield* Effect.promise(() => writeFile(file, withoutNotesMaster(new Uint8Array(bytes))));
+      const { deck } = yield* quark.agent.call(Tools.import, { path: file });
+      const pkg = yield* shown(quark, deck);
+      expect(presentationInfo(pkg).notesMasterPart).toBeUndefined();
+      const [slide = ""] = made.slides;
+      const [title] = thingsOf(pkg, partOf(pkg, slide));
+      const text = { slide, thing: title?.id ?? "", aspect: "text" as const };
+      const to = JSON.parse(JSON.stringify(partNow(pkg, text)).replace("Slide 1", "Board review"));
+      const note = { kind: "notes" as const, slide };
+      yield* quark.call(Decks.edit, {
+        deck,
+        changeId: "first-note",
+        edits: [
+          { kind: "thing", ...text, to },
+          { ...note, text: "Say hello", expect: "" },
+        ],
+      });
+      const kept = yield* quark.agent.call(Tools.read, { deck, slide });
+      expect(kept.things[0]?.text).toBe("Board review");
+      expect(kept.notes).toBe("Say hello");
+      expect(presentationInfo(yield* shown(quark, deck)).notesMasterPart).toBeDefined();
+      yield* quark.call(Decks.edit, {
+        deck,
+        changeId: "undo-note",
+        edits: [{ ...note, text: "", expect: "Say hello" }],
+      });
+      const undone = yield* quark.agent.call(Tools.read, { deck, slide });
+      expect(undone.notes ?? "").toBe("");
+      expect(undone.things[0]?.text).toBe("Board review");
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "notes on a notes slide that doesn't read are refused alone, and the words around them are kept",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const made = yield* threeSlides(quark);
+      const [slide = "", second = ""] = made.slides;
+      const note = { kind: "notes" as const, slide };
+      yield* quark.call(Decks.edit, {
+        deck: made.deck,
+        changeId: "note",
+        edits: [{ ...note, text: "Old" }],
+      });
+      const bytes = readFileSync(join(quark.dataDir, "decks", made.deck, "deck.pptx"));
+      const files = unzipSync(new Uint8Array(bytes));
+      const broken = Object.keys(files).filter((name) => /notesSlide\d+\.xml$/.test(name));
+      expect(broken).toHaveLength(1);
+      for (const name of broken) files[name] = strToU8("<p:notes><broken");
+      const file = join(yield* scratch, "broken.pptx");
+      yield* Effect.promise(() => writeFile(file, zipSync(files)));
+      const { deck } = yield* quark.agent.call(Tools.import, { path: file });
+      const pkg = yield* shown(quark, deck);
+      const typed = (on: string, from: string, words: string) => {
+        const [title] = thingsOf(pkg, partOf(pkg, on));
+        const text = { slide: on, thing: title?.id ?? "", aspect: "text" as const };
+        const to = JSON.parse(JSON.stringify(partNow(pkg, text)).replace(from, words));
+        return { kind: "thing" as const, ...text, to };
+      };
+      const edits = [
+        typed(slide, "Slide 1", "Before"),
+        { ...note, text: "Say", expect: "" },
+        { ...note, text: "Say hello", expect: "Say" },
+        typed(second, "Slide 2", "After"),
+      ];
+      const sends = quark.call(Decks.edit, { deck, changeId: "typed", edits }).pipe(Effect.flip);
+      // Sent again, it answers the same.
+      for (const refusal of [yield* sends, yield* sends])
+        expect(refusal).toMatchObject({ code: "EDIT_UNKEPT", why: "taken" });
+      const words = (yield* quark.agent.call(Tools.outline, { deck })).slides;
+      expect(words.map((each) => each.title)).toEqual(["Before", "After", "Slide 3"]);
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );
@@ -326,7 +530,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const quark = yield* yes();
-      const { deck } = yield* threeSlides(quark);
+      const { deck, slides } = yield* threeSlides(quark);
       const kept = yield* quark.call(Decks.saveVersion, { deck, note: "First draft" });
       expect(kept.version).toBeGreaterThan(1);
       const version = yield* quark.call(Decks.version, { deck, version: kept.version });
@@ -334,6 +538,17 @@ it.effect(
       expect(read.ok && presentationInfo(read.pkg).slides.length).toBe(3);
       const missing = yield* quark.call(Decks.version, { deck, version: 99 }).pipe(Effect.flip);
       expect(missing).toMatchObject({ code: "VERSION_NOT_FOUND" });
+
+      // What a window compares its slides with to dot those changed since: the version's
+      // marks, which stay the version's while the deck changes.
+      const marks = () => quark.call(Decks.versionMarks, { deck, version: kept.version });
+      expect(yield* marks()).toEqual(slideMarks(yield* shown(quark, deck)));
+      yield* fill(quark, deck, slides[1] ?? "", "Changed since");
+      const now = slideMarks(yield* shown(quark, deck));
+      const then = yield* marks();
+      expect(slides.map((slide) => then[slide] === now[slide])).toEqual([true, false, true]);
+      const none = yield* quark.call(Decks.versionMarks, { deck, version: 99 }).pipe(Effect.flip);
+      expect(none).toMatchObject({ code: "VERSION_NOT_FOUND" });
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );

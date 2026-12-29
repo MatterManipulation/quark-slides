@@ -84,7 +84,7 @@ export function DeckPlace(props: Props) {
         </Button>
       </ListState>
     );
-  return <Opening {...props} deck={deck} comments={library.comments} />;
+  return <Opening key={deck.id} {...props} deck={deck} comments={library.comments} />;
 }
 
 function Opening(props: Props & { deck: DeckRecord; comments: readonly CommentRecord[] }) {
@@ -105,7 +105,7 @@ function Opening(props: Props & { deck: DeckRecord; comments: readonly CommentRe
         Opening {props.deck.name}…
       </ListState>
     );
-  return <Workspace {...props} opened={opening.open} show={opening.show} />;
+  return <Workspace {...props} opened={opening.open} latest={opening.latest} show={opening.show} />;
 }
 
 /** The last `show` request consumed per deck in this page, so reopening a deck later doesn't
@@ -119,6 +119,7 @@ function Workspace({
   deck,
   comments,
   opened: open,
+  latest,
   show,
   params,
   client,
@@ -126,11 +127,13 @@ function Workspace({
   deck: DeckRecord;
   comments: readonly CommentRecord[];
   opened: OpenDeck;
+  latest: string;
   show: { readonly slide: string; readonly id: string } | undefined;
 }) {
   const navigate = useNavigate<typeof views>();
   const snapshot = useSnapshot(open);
-  const revision = useReplica(open);
+  const followed = useReplica(open);
+  const { revision } = open.replica;
   const room = useRef<HTMLDivElement>(null);
   const { layout, tight } = useLayout(room);
   const narrow = layout !== undefined && layout !== "side";
@@ -161,12 +164,12 @@ function Workspace({
   const numbers = useMemo(() => new Map(ids.map((id, at) => [id, at + 1])), [ids]);
   const confirmed = open.replica.confirmed.package;
   const changed = useChangedSince(
-    client,
     deck.id,
     deck.versions.at(-1)?.n,
     useMemo(() => confirmed, [revision, confirmed]),
+    followed !== latest,
   );
-  const arrived = useArrived(open, revision);
+  const arrived = useArrived(open, followed);
   // What Undo said is about the last step: moving to another slide or thing puts it away.
   const where = `${snapshot.currentSlide}:${snapshot.selection.kind}:${selectedNode(snapshot) ?? ""}`;
   useEffect(() => {
@@ -368,7 +371,7 @@ function Workspace({
         open={open}
         slide={currentId}
         index={current}
-        revision={revision}
+        at={followed}
         shut={shut}
         setShut={setShut}
       />
@@ -703,7 +706,7 @@ function selectionOf(
 }
 
 /** The slides someone else changed a moment ago, for their pictures to mark it. */
-function useArrived(open: OpenDeck, revision: number) {
+function useArrived(open: OpenDeck, at: string) {
   const [arrived, setArrived] = useState<ReadonlySet<string>>(new Set());
   const marks = useRef<Map<string, string | undefined>>(undefined);
   useEffect(() => {
@@ -720,7 +723,7 @@ function useArrived(open: OpenDeck, revision: number) {
     setArrived(new Set(fresh));
     const timer = setTimeout(() => setArrived(new Set()), 1600);
     return () => clearTimeout(timer);
-  }, [open, revision]);
+  }, [open, at]);
   return arrived;
 }
 

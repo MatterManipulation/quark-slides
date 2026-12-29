@@ -5,13 +5,14 @@
 // edit, which it must not set back.
 import { Person } from "@matter/sdk/backend";
 import * as Effect from "effect/Effect";
+import * as Semaphore from "effect/Semaphore";
 import { notesText } from "../engine/core/src/automation/commands/notes-commands.ts";
 import { CommandRefusal, OpBatch } from "../engine/core/src/automation/commands/op-batch.ts";
 import { deleteSlidesAt } from "../engine/core/src/automation/commands/slide-commands.ts";
 import { importSlides } from "../engine/core/src/automation/commands/slide-import.ts";
 import { normalizePresentation } from "../engine/core/src/automation/commands/slide-sections.ts";
 import type { AutomationHost } from "../engine/core/src/automation/index.ts";
-import { type PptxPackage, presentationInfo } from "../engine/core/src/store/index.ts";
+import { type PptxPackage, presentationInfo, readPptx } from "../engine/core/src/store/index.ts";
 import { savedPictureParts } from "../engine/core/src/store/package/saved-pictures.ts";
 import {
   commit,
@@ -28,7 +29,7 @@ import {
 import { EditUnkept, type UnkeptWhy, VersionNotFound } from "./errors.js";
 import { SlidesLibrary } from "./library.js";
 import type { PersonEdit } from "./model.js";
-import { slideMark, thingOps } from "./person-edits.js";
+import { slideMark, slideMarks, type ThingEdit, thingOps } from "./person-edits.js";
 
 /** Who the window's acts are by, as comments and versions say it. */
 export const PERSON = "You";
@@ -159,6 +160,26 @@ const onSlide = (host: AutomationHost, id: string, op: Record<string, unknown>) 
   return done.results[1];
 };
 
+/** Sets the notes of slide `at`, or says why not: "taken" where the deck can't hold them, as
+ * when the notes slide's XML can't be read. */
+const keepNotes = (
+  live: Live,
+  { slide, text, expect }: Extract<PersonEdit, { kind: "notes" }>,
+  at: number,
+): Why | undefined => {
+  if (at < 0) return "slide-gone";
+  const now = notesText(live.store.package, at);
+  if (now === text) return undefined;
+  if (expect !== undefined && now !== expect) return "changed";
+  const done = live.host.execute({
+    operations: [
+      { op: "getSlide", key: { id: slide } },
+      { op: "setSlideNotes", slide: { result: 0 }, text },
+    ],
+  });
+  return done.ok ? undefined : "taken";
+};
+
 /** Gives the slide made last (`made`, its id now) the id `as`, where none has it. */
 const renameSlide = (live: Live, made: string, as: string) => {
   const ref = presentationInfo(live.store.package).slides.find((slide) => slide.sldId === made);
@@ -181,9 +202,10 @@ const renameSlide = (live: Live, made: string, as: string) => {
 /** A slide's id is a number PowerPoint takes (256 up to 2^31 − 1). */
 const isSlideId = (id: string) => /^\d+$/.test(id) && Number(id) >= 256 && Number(id) < 2 ** 31;
 
-/** Applies the person's edits in order on the deck's store, inside `commit`: the first that
- * can't keep refuses the rest, the earlier ones staying. Slides deleted or brought back one
- * after another go as one. */
+/** Applies the person's edits in order on the deck's store, inside `commit`. An edit of a thing
+ * that can't keep refuses itself alone: words typed before or after it stay. A slide's edit that
+ * can't keep refuses the rest too, which may be of that slide. Slides deleted or brought back one
+ * after another go as one. Answers the first refusal. */
 const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string, Deleted>) => {
   const run: Run = (ops) => {
     if (ops.length === 0) return;
@@ -192,15 +214,18 @@ const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string,
   };
   // Runs of thing edits, of deletes and of restores each go as one transaction.
   let waiting: PersonEdit[] = [];
+  let refused: Why | undefined;
+  const keep = (some: readonly ThingEdit[]) => {
+    const made = thingOps(live.store.package, some);
+    if (!("unkept" in made)) run(made.ops);
+    else if (some.length > 1) for (const edit of some) keep([edit]);
+    else refused ??= made.unkept;
+  };
   const flush = (): Why | undefined => {
     const now = waiting;
     waiting = [];
     const things = now.filter((edit) => edit.kind === "thing");
-    if (things.length > 0) {
-      const made = thingOps(live.store.package, things);
-      if ("unkept" in made) return made.unkept;
-      run(made.ops);
-    }
+    if (things.length > 0) keep(things);
     const gone = now.filter((edit) => edit.kind === "delete");
     if (gone.length > 0) return deleteAll(live, run, gone, trash);
     const back = now.filter((edit) => edit.kind === "restore");
@@ -209,7 +234,7 @@ const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string,
   for (const edit of edits) {
     if (waiting[0] && waiting[0].kind !== edit.kind) {
       const stopped = flush();
-      if (stopped) return stopped;
+      if (stopped) return refused ?? stopped;
     }
     if (edit.kind === "thing" || edit.kind === "delete" || edit.kind === "restore") {
       waiting.push(edit);
@@ -228,11 +253,9 @@ const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string,
     const at = ids.indexOf(edit.slide);
     switch (edit.kind) {
       case "notes": {
-        if (at < 0) return "slide-gone";
-        const now = notesText(live.store.package, at);
-        if (now === edit.text) break;
-        if (edit.expect !== undefined && now !== edit.expect) return "changed";
-        onSlide(live.host, edit.slide, { op: "setSlideNotes", text: edit.text });
+        // Refused, they refuse themselves alone: nothing after them rests on them.
+        const why = keepNotes(live, edit, at);
+        refused ??= why;
         break;
       }
       case "move": {
@@ -254,7 +277,8 @@ const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string,
       }
     }
   }
-  return flush();
+  const stopped = flush();
+  return refused ?? stopped;
 };
 
 export const makeWindowActs = (open: Open) =>
@@ -285,8 +309,9 @@ export const makeWindowActs = (open: Open) =>
           ),
         ),
       );
-      if (done.unkept) return yield* new EditUnkept({ why: done.unkept });
-      return { revision: done.revision };
+      const { epoch, revision } = done;
+      if (done.unkept) return yield* new EditUnkept({ why: done.unkept, epoch, revision });
+      return { epoch, revision };
     });
 
     const saveVersion = Effect.fn(function* ({ deck: ref, note }: { deck: string; note?: string }) {
@@ -310,6 +335,27 @@ export const makeWindowActs = (open: Open) =>
       return { path: versionFile(folder(deck.id), n) };
     });
 
+    /** Each deck's marks of the version last asked for, which never change: worked out one at a
+     * time, off the library's lane, so windows that ask together read the file once. */
+    const marked = new Map<string, { version: number; marks: Record<string, string> }>();
+    const marking = yield* Semaphore.make(1);
+    const versionMarks = Effect.fn(function* ({
+      deck: ref,
+      version: n,
+    }: {
+      deck: string;
+      version: number;
+    }) {
+      const deck = yield* find(ref);
+      const known = marked.get(deck.id);
+      if (known?.version === n) return known.marks;
+      const read = readPptx(yield* readVersionBytes(deck, n));
+      if (!read.ok) return yield* new VersionNotFound({ deck: deck.id, version: n });
+      const marks = slideMarks(read.pkg);
+      marked.set(deck.id, { version: n, marks });
+      return marks;
+    }, marking.withPermit);
+
     const restore = Effect.fn(function* ({
       deck: ref,
       version: n,
@@ -327,5 +373,5 @@ export const makeWindowActs = (open: Open) =>
       return yield* restoreDeck(open, deck, n, bytes, PERSON);
     });
 
-    return { edit, saveVersion, version, restore };
+    return { edit, saveVersion, version, versionMarks, restore };
   });

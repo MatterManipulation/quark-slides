@@ -14,6 +14,10 @@ import {
   ensureContentType,
   freePartName,
 } from "../engine/core/src/automation/commands/package-edits.ts";
+import {
+  partWithoutEditorMarks,
+  withoutStructureMarks,
+} from "../engine/core/src/automation/commands/table-edit-marks.ts";
 import { cNvPrOf, isShape, shapesIn } from "../engine/core/src/automation/targets.ts";
 import {
   attr,
@@ -32,6 +36,7 @@ import {
   specOf,
   type XmlPart,
 } from "../engine/core/src/store/index.ts";
+import { bytesFingerprint } from "../engine/core/src/store/package/serialize.ts";
 
 /** Which part of a thing an edit sets: its text body, its place and size, or all of it. */
 export type Aspect = "text" | "box" | "whole";
@@ -246,6 +251,11 @@ const mediaOf = (pkg: PptxPackage, part: string, spec: NodeSpec): Record<string,
   return out;
 };
 
+/** An element as an edit carries it: without the engine's mark of a table whose rows, columns or
+ * merges changed. The mark is for rooms that mix edits of one table's cells; here a table goes
+ * whole, and each store that opens drops it. */
+const written = (el: Element): NodeSpec => withoutStructureMarks(specOf(el));
+
 /** The edits that take `before`'s things on `parts` to `after`'s: one per changed thing, its
  * text, its box, both, or the whole thing when anything else of it changed. Parts other than
  * slides aren't the person's edits of things, and give none. */
@@ -274,7 +284,7 @@ export function editsOf(
       const old = kept.has(id) ? had.get(id)?.el : undefined;
       if (old === el) continue;
       if (!old) {
-        const to = specOf(el);
+        const to = written(el);
         out.push({
           kind: "thing",
           slide: slide.sldId,
@@ -291,8 +301,8 @@ export function editsOf(
       for (const aspect of aspects) {
         const a = aspectOf(old, aspect);
         const b = aspectOf(el, aspect);
-        const to = b ? specOf(b) : null;
-        if (specKey(a ? specOf(a) : null) === specKey(to)) continue;
+        const to = b ? written(b) : null;
+        if (specKey(a ? written(a) : null) === specKey(to)) continue;
         out.push({
           kind: "thing",
           slide: slide.sldId,
@@ -326,7 +336,7 @@ export function partNow(pkg: PptxPackage, edit: Pick<ThingEdit, "slide" | "thing
   const shape = thingsOf(pkg, part).find((each) => each.id === edit.thing)?.el;
   if (!shape) return edit.aspect === "whole" ? null : undefined;
   const el = aspectOf(shape, edit.aspect);
-  return el ? specOf(el) : null;
+  return el ? written(el) : null;
 }
 
 /** Gives the slide each picture `edit` names that it lacks, and the edit's part with the
@@ -452,14 +462,22 @@ export const slideMark = (pkg: PptxPackage, slide: string): string | undefined =
   const notesName = ref?.notesPart ? equivalentPartName(pkg, ref.notesPart) : undefined;
   const notes = notesName ? pkg.parts.get(notesName) : undefined;
   if (!notes) return body;
-  return `${body}\0${notes.kind === "xml" ? partMark(notes.xml) : toBase64(notes.bytes)}`;
+  return `${body}\0${notes.kind === "xml" ? partMark(notes.xml) : bytesFingerprint(notes.bytes)}`;
 };
 const partMark = (xml: XmlPart): string => {
   const known = marks.get(xml);
   if (known) return known;
-  const made = canonicalFingerprint(xml);
+  const made = canonicalFingerprint(partWithoutEditorMarks(xml));
   marks.set(xml, made);
   return made;
 };
+/** Every slide's mark by its id: the backend sends a version's, the window compares its own. */
+export const slideMarks = (pkg: PptxPackage): Record<string, string> =>
+  Object.fromEntries(
+    presentationInfo(pkg).slides.flatMap(({ sldId }) => {
+      const mark = slideMark(pkg, sldId);
+      return mark === undefined ? [] : [[sldId, mark]];
+    }),
+  );
 /** A part's mark, kept while the part is: an edit makes a new part. */
 const marks = new WeakMap<object, string>();
