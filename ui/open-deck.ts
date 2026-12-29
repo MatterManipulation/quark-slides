@@ -19,6 +19,8 @@ export class OpenDeck {
   readonly deck: string;
   readonly on: string;
   readonly bytes: Uint8Array;
+  /** The epoch the backend is at: another than `epoch` while its bytes are on their way. */
+  heard: string;
   #send: Send;
   #offAnswers: () => void;
 
@@ -33,6 +35,7 @@ export class OpenDeck {
     this.deck = input.deck;
     this.on = input.on;
     this.bytes = input.bytes;
+    this.heard = input.epoch;
     this.#send = input.send;
     const read = readPptx(input.bytes);
     if (!read.ok) throw new Error("The deck's bytes don't read");
@@ -60,9 +63,12 @@ export class OpenDeck {
     this.replica.beforeRebase = () => {
       this.editor.finishOpening();
     };
-    // A batch the deck refused: what it would have changed is taken back from the deck.
+    // A batch the deck refused: what it would have changed is taken back from the deck. Not
+    // while another epoch's bytes are on their way, as the deck here lacks what that epoch
+    // took: going on from them takes every part again.
     this.#offAnswers = outbox.answered((on, deck, _batch, ok) => {
-      if (on === this.on && deck === this.deck && !ok) this.replica.rebase([]);
+      if (on === this.on && deck === this.deck && !ok && this.heard === this.epoch)
+        this.replica.rebase([]);
     });
   }
 

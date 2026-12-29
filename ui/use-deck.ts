@@ -118,6 +118,7 @@ export function useOpenDeck(
   useEffect(() => {
     if (!open || !value) return;
     open.send = send;
+    open.heard = value.epoch;
     // Another epoch's changes wait for the bytes they are of.
     const bytes =
       open.epoch !== value.epoch && next?.epoch === value.epoch ? next.bytes : undefined;

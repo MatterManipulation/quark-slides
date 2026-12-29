@@ -18,6 +18,7 @@ import {
   writePptx,
 } from "../engine/core/src/store/index.ts";
 import { buildPptx, para, run, shape } from "../engine/fixtures/builder.ts";
+import { EditUnkept } from "../src/errors.js";
 import type { Change } from "../src/model.js";
 import { type ThingEdit, thingOps } from "../src/person-edits.js";
 import { Decks } from "../src/service.js";
@@ -97,8 +98,7 @@ function backendOver(first: Uint8Array) {
   port.on(Decks.edit, async ({ changeId, edits }) => {
     if (!applied.has(changeId)) {
       const made = thingOps(store.package, edits as readonly ThingEdit[]);
-      if ("unkept" in made)
-        throw testFailure({ code: "EDIT_UNKEPT", message: "Someone else changed that since." });
+      if ("unkept" in made) throw new EditUnkept({ why: made.unkept });
       if (made.ops.length) store.transact(made.ops, { label: "person", recordsHistory: false });
       applied.set(changeId, store.revision);
       tell();
@@ -131,6 +131,18 @@ function backendOver(first: Uint8Array) {
     },
     garbleNextFile: () => {
       garbled = true;
+    },
+    agentDeletes(slide: number, id: string) {
+      const key = { id: presentationInfo(store.package).slides[slide]?.sldId ?? "" };
+      const done = createStoreAutomationHost(store, { label: "agent" }).execute({
+        operations: [
+          { op: "getSlide", key },
+          { op: "getShape", container: { result: 0 }, key: { id } },
+          { op: "deleteShape", shape: { result: 1 } },
+        ],
+      });
+      if (!done.ok) throw new Error("the agent's edit");
+      tell();
     },
     agentWrites(slide: number, id: string, text: string) {
       const key = { id: presentationInfo(store.package).slides[slide]?.sldId ?? "" };
@@ -283,6 +295,45 @@ it("lands an edit once when the deck opens again before its answer comes, and th
   expect(editor.snapshot().shapes).toHaveLength(3);
   expect(window.open().editor).toBe(editor);
   expect(written(window.open().replica.shown)).toEqual(written(backend.pkg()));
+  await window.leaves();
+});
+
+it("loses nothing the deck took, or typed since, when it refuses an edit before the new bytes are here", async () => {
+  const backend = backendOver(twoSlides());
+  const window = await windowOn(backend);
+  const { editor, replica } = window.open();
+  const arrive = backend.port.hold(Decks.source);
+  await act(async () => backend.reopens());
+  await window.types(" more");
+  await settle();
+  expect(said(backend.pkg(), 1, "3")).toBe("Two more body");
+  const caret = editor.snapshot().selection;
+
+  // The person moves the title an agent just deleted: refused.
+  await act(async () => backend.agentDeletes(1, "2"));
+  const title = editor.snapshot().shapes?.[1]?.nodeId ?? "";
+  await act(async () => {
+    editor.setSelection({ kind: "shapes", nodeIds: [title] });
+    expect(editor.exec({ type: "nudge", dx: IN, dy: 0 })).toMatchObject({ ok: true });
+  });
+  await settle();
+  expect(outbox.lane("Here", "d1").refused).toBeDefined();
+  expect(said(replica.shown, 1, "3")).toBe("Two more body");
+
+  editor.setSelection(caret);
+  await window.types("!");
+  await settle();
+  await act(async () => arrive());
+  await settle();
+  expect(window.kinds).toEqual(["opening", "ready"]);
+  expect(said(backend.pkg(), 1, "3")).toBe("Two more! body");
+  expect(written(replica.shown)).toEqual(written(backend.pkg()));
+
+  // Once on the new bytes, a refused edit is taken back at once, as ever.
+  backend.port.fail(Decks.edit, new EditUnkept({ why: "changed" }));
+  await window.types("?");
+  await settle();
+  expect(written(replica.shown)).toEqual(written(backend.pkg()));
   await window.leaves();
 });
 
