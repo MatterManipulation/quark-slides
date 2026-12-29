@@ -6,9 +6,10 @@
 import { Person } from "@matter/sdk/backend";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
+import * as Semaphore from "effect/Semaphore";
 import { notesText } from "../engine/core/src/automation/commands/notes-commands.ts";
 import type { AutomationHost } from "../engine/core/src/automation/index.ts";
-import { presentationInfo } from "../engine/core/src/store/index.ts";
+import { presentationInfo, readPptx } from "../engine/core/src/store/index.ts";
 import {
   commit,
   commitOnce,
@@ -23,7 +24,7 @@ import {
 import { EditUnkept, type UnkeptWhy, VersionNotFound } from "./errors.js";
 import { SlidesLibrary } from "./library.js";
 import type { PersonEdit } from "./model.js";
-import { slideMark, type ThingEdit, thingOps } from "./person-edits.js";
+import { slideMark, slideMarks, type ThingEdit, thingOps } from "./person-edits.js";
 
 /** Who the window's acts are by, as comments and versions say it. */
 export const PERSON = "You";
@@ -236,6 +237,27 @@ export const makeWindowActs = (open: Open) =>
       return { path: versionFile(folder(deck.id), n) };
     });
 
+    /** Each deck's marks of the version last asked for, which never change: worked out one at a
+     * time, off the library's lane, so windows that ask together read the file once. */
+    const marked = new Map<string, { version: number; marks: Record<string, string> }>();
+    const marking = yield* Semaphore.make(1);
+    const versionMarks = Effect.fn(function* ({
+      deck: ref,
+      version: n,
+    }: {
+      deck: string;
+      version: number;
+    }) {
+      const deck = yield* find(ref);
+      const known = marked.get(deck.id);
+      if (known?.version === n) return known.marks;
+      const read = readPptx(yield* readVersionBytes(deck, n));
+      if (!read.ok) return yield* new VersionNotFound({ deck: deck.id, version: n });
+      const marks = slideMarks(read.pkg);
+      marked.set(deck.id, { version: n, marks });
+      return marks;
+    }, marking.withPermit);
+
     const restore = Effect.fn(function* ({
       deck: ref,
       version: n,
@@ -253,5 +275,5 @@ export const makeWindowActs = (open: Open) =>
       return yield* restoreDeck(open, deck, n, bytes, PERSON);
     });
 
-    return { edit, saveVersion, version, restore };
+    return { edit, saveVersion, version, versionMarks, restore };
   });
