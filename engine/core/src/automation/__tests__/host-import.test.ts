@@ -530,9 +530,9 @@ describe('insertSlides: use destination theme', () => {
       const now = readPptx(patch(deck, { [layout]: change }));
       if (!now.ok) throw new Error('reads');
       const batch = new OpBatch(now.pkg);
-      const back = { links: new Map() };
+      const back = { at: [1], links: new Map() };
       const formatting = 'useDestinationTheme';
-      importSlides(batch, { source: kept.pkg, slides: [1], after: 0, formatting, back });
+      importSlides(batch, { source: kept.pkg, slides: [1], formatting, back });
       const tree = shapeTreeOf(batch.pkg, presentationInfo(batch.pkg).slides[1]!.partName);
       const sp = elements(tree).find((e) => e.local === 'sp');
       return child(child(sp, 'p:spPr'), 'a:xfrm');

@@ -5,6 +5,8 @@
 - A phone held sideways, or any short window, gives the slide all the height: the slides are a narrow rail beside it, the deck's row is one line with the zoom and the speaker notes, and notes, comments and versions open beside the slide. The slide is always fitted whole, however little room it has, and so is a slide show's and the presenter view's.
 - Deleting slides from a long deck, and undoing it, no longer makes everyone wait: ten slides of a 150-slide template deck go several times faster, and Undo keeps far less in memory.
 - Undo of a deleted slide brings it back as it was: it no longer gains empty boxes or loses its links to other slides, and Redo takes it away again, where it said someone else had changed it.
+- Several slides deleted at once go together and come back together, with their links to each other, even when one links to another: the delete stopped half way before. If someone changed one of them meanwhile, none goes.
+- Undo brings back a slide with a threaded comment or an embedded control, which was lost before, and puts a section's first slide back in its own section.
 
 ## 0.1.0
 

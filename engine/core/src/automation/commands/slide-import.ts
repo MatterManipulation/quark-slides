@@ -17,7 +17,8 @@
 //
 // Comment lists come along, with their authors merged into this presentation's comment author
 // list (`import-comments.ts`). Threaded comments and embedded controls (`p:control`) name
-// authors and state of the other package, so a slide with them is refused, naming the slide.
+// authors and state of the other package, so a slide with them is refused, naming the slide,
+// unless it comes back to the deck it was deleted from (`SlideImport.back`).
 // A link to a slide that is not imported loses its action.
 
 import { resolveSlide, type Xfrm } from '../../cascade/index.ts';
@@ -49,13 +50,16 @@ import { CommandRefusal, type OpBatch } from './op-batch.ts';
 import { partNameKey } from '@eigenpal/ooxml-core';
 import { addRelationship, relativeTarget, xmlAttr, XML_DECL } from './package-edits.ts';
 import { specFromXml } from './shape-commands.ts';
-import { registerSlide } from './slide-commands.ts';
+import { registerSlide, registerSlides } from './slide-commands.ts';
 import { applyLayout, deckLayouts, keepBox, type DeckLayout } from './slide-layouts.ts';
 import { CT_COMMENTS, mergeImportedComments, REL_COMMENTS } from './import-comments.ts';
+import { deckSections } from './slide-sections.ts';
+import type { SlideSection } from '../../contracts/neutral.ts';
 import {
   creationIdsOf,
   freshCreationIdAmong,
   hasSections,
+  placeBlock,
   placeInSection,
   treeOf,
 } from './slide-structure.ts';
@@ -69,16 +73,21 @@ export interface SlideImport {
   readonly source: PptxPackage;
   /** Source slide indexes, in the order they go in. */
   readonly slides: readonly number[];
-  /** The slide index the new slides follow; -1 puts them first. */
-  readonly after: number;
+  /** The slide index the new slides follow; -1, the default, puts them first. */
+  readonly after?: number;
   readonly formatting: ImportFormatting;
   /**
    * The slides come back to the deck they were deleted from, as they were: each on its own
-   * layout, untouched, while the deck still has it (`ownLayout`), and with its creation id,
-   * while no other slide has that. A link to a slide keeps to the part it names here (source
-   * part to this one).
+   * layout, untouched, while the deck still has it (`ownLayout`), with its slide id, which no
+   * slide here has now, and with its creation id, while no other slide has that. Threaded
+   * comments and controls come along. Each goes in at its place in `at`, one after another. A
+   * link to a slide that is not imported keeps to the part `links` names (source part to this
+   * one).
    */
-  readonly back?: { readonly links: ReadonlyMap<string, string> };
+  readonly back?: {
+    readonly at: readonly number[];
+    readonly links: ReadonlyMap<string, string>;
+  };
 }
 
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
@@ -209,8 +218,8 @@ class Importer {
     readonly layouts: ReadonlyMap<string, string> | null,
     /** For the source formatting: the source layouts the imported slides use. */
     readonly keepLayouts: ReadonlySet<string>,
-    /** Source slides that are not imported → the slides here that a link to them names. */
-    readonly links: ReadonlyMap<string, string> = new Map()
+    /** For slides that come back (`SlideImport.back`): source slide → the slide it is here. */
+    readonly links?: ReadonlyMap<string, string>
   ) {
     for (const name of batch.pkg.parts.keys()) this.#taken.add(partNameKey(name));
     for (const key of batch.reservedPartNames) this.#taken.add(key);
@@ -357,11 +366,11 @@ class Importer {
 
   /** Where a relationship of a copied part points now, or null to drop it. */
   #decide(from: string, role: Role, type: string, target: string | undefined): string | null {
-    const linked = type === REL.slide && target ? this.links.get(target) : undefined;
+    const linked = type === REL.slide && target ? this.links?.get(target) : undefined;
     if (linked) return linked;
     // A relationships part is never a relationship target (ECMA-376 Part 2, 6.5.2.1).
     if (!target || RELS_PART.test(target) || !this.source.parts.has(target)) return null;
-    if (REFUSED.has(type))
+    if (REFUSED.has(type) && !this.links)
       throw new CommandRefusal(
         'disabled.slideNotCopyable',
         type.endsWith('control') ? 'import-control' : 'import-comments'
@@ -746,6 +755,40 @@ function registerImported(batch: OpBatch, names: readonly string[], after: numbe
 }
 
 /**
+ * List slides that come back, one after another at their places `at`, each with the slide id it
+ * had, and in the section it was in while that still reaches its place.
+ */
+function registerBack(
+  batch: OpBatch,
+  request: SlideImport,
+  names: readonly string[],
+  at: readonly number[]
+): string[] {
+  const { slides } = presentationInfo(request.source);
+  const sectionAt = (pkg: PptxPackage, reaches: (s: SlideSection) => boolean) =>
+    deckSections(pkg).find(reaches)?.id;
+  return names.map((name, i) => {
+    const from = request.slides[i]!;
+    const id = slides[from]!.sldId;
+    const { presentationPart: part, slides: now } = presentationInfo(batch.pkg);
+    const place = Math.min(at[i] ?? now.length, now.length);
+    const was = sectionAt(
+      request.source,
+      (s) => from >= s.firstSlide && from < s.firstSlide + s.slideCount
+    );
+    const section = sectionAt(
+      batch.pkg,
+      (s) => s.id === was && place >= s.firstSlide && place <= s.firstSlide + s.slideCount
+    );
+    const [node] = registerSlides(batch, [name], place);
+    const attribute = { ns: '', local: 'id' };
+    batch.push({ op: 'setAttribute', part, node: node!, name: attribute, value: id });
+    placeBlock(batch, [node!], section);
+    return id;
+  });
+}
+
+/**
  * Refuse the import when a slide to import has threaded comments or an embedded control,
  * naming the slide ids, so the caller can leave those slides out with `sourceSlideIds`.
  */
@@ -788,7 +831,7 @@ const MAX_SLIDE_ID = 2_147_483_647;
  * slide ids, in order. Refuses a slide with threaded comments or controls (`disabled.slideNotCopyable`).
  */
 export function importSlides(batch: OpBatch, request: SlideImport): string[] {
-  const { source } = request;
+  const { source, back, after = -1 } = request;
   const sourceSlides = presentationInfo(source).slides;
   const refs = request.slides.map((i) => {
     const ref = sourceSlides[i];
@@ -797,7 +840,7 @@ export function importSlides(batch: OpBatch, request: SlideImport): string[] {
     return ref;
   });
   if (refs.length === 0) return [];
-  refuseNotCopyable(source, refs);
+  if (!back) refuseNotCopyable(source, refs);
   // Two list entries for one slide part would make one copy with two ids.
   if (new Set(refs.map((r) => partNameKey(r.partName))).size !== refs.length)
     throw new CommandRefusal('errors.malformed', 'import slide');
@@ -810,7 +853,7 @@ export function importSlides(batch: OpBatch, request: SlideImport): string[] {
   for (const ref of refs) {
     if (ref.layoutPart) keepLayouts.add(ref.layoutPart);
     const own =
-      request.back && ownLayout(source, sourceLayouts, batch.pkg, destLayouts, ref.layoutPart);
+      back && ownLayout(source, sourceLayouts, batch.pkg, destLayouts, ref.layoutPart);
     if (own) untouched.add(ref.partName);
     layouts?.set(
       ref.partName,
@@ -819,7 +862,7 @@ export function importSlides(batch: OpBatch, request: SlideImport): string[] {
   }
   if (keep && refs.some((r) => !r.layoutPart || roleOf(source, r.layoutPart) !== 'layout'))
     throw new CommandRefusal('errors.malformed', 'import layout');
-  const importer = new Importer(batch, source, layouts, keepLayouts, request.back?.links);
+  const importer = new Importer(batch, source, layouts, keepLayouts, back?.links);
   for (const ref of refs) importer.addSlide(ref.partName);
   const copies = importer.slides;
   importer.run();
@@ -837,14 +880,16 @@ export function importSlides(batch: OpBatch, request: SlideImport): string[] {
   const fresh: PptxOp[] = [];
   for (const name of names) {
     const own = [...creationIdsOf(batch, [name])];
-    if (request.back && !own.some((id) => used.has(id))) for (const id of own) used.add(id);
+    if (back && !own.some((id) => used.has(id))) for (const id of own) used.add(id);
     else freshCreationIdAmong(batch, name, used, fresh);
   }
   batch.pushAll(fresh);
-  const ids = registerImported(batch, names, request.after);
+  const ids = back
+    ? registerBack(batch, request, names, back.at)
+    : registerImported(batch, names, after);
   const firstSlide = info.slides[0]?.sldId;
-  let previous = request.after >= 0 ? info.slides[request.after]?.sldId : undefined;
-  if (hasSections(batch, info.presentationPart))
+  let previous = after >= 0 ? info.slides[after]?.sldId : undefined;
+  if (!back && hasSections(batch, info.presentationPart))
     for (const id of ids) {
       if (previous) placeInSection(batch, info.presentationPart, id, previous, 'after');
       else if (firstSlide) placeInSection(batch, info.presentationPart, id, firstSlide, 'before');
@@ -853,7 +898,7 @@ export function importSlides(batch: OpBatch, request: SlideImport): string[] {
   if (layouts)
     refs.forEach((ref, i) => {
       if (untouched.has(ref.partName)) return;
-      const at = request.after + 1 + i;
+      const at = presentationInfo(batch.pkg).slides.findIndex((s) => s.sldId === ids[i]);
       freezePlaceholders(batch, found(copies, ref.partName), source, request.slides[i] ?? -1);
       applyLayout(batch, at, found(layouts, ref.partName));
     });

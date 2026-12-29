@@ -46,23 +46,36 @@ const threeSlides = (quark: Effect.Success<ReturnType<typeof yes>>) =>
     return { deck: made.deck, slides: slides.map((slide) => slide.id) };
   });
 
-/** The fixture `name` with PowerPoint's own id (p14:creationId) on its first slide, in `folder`. */
-const withCreationId = (name: string, folder: string) =>
+/** The fixture `name` with files of it changed, in `folder`. */
+const withFiles = (name: string, folder: string, files: Record<string, (was: string) => string>) =>
   Effect.promise(async () => {
     const entries = unzipSync(new Uint8Array(readFileSync(fixture(name))));
-    const slide1 = strFromU8(entries["ppt/slides/slide1.xml"] ?? new Uint8Array());
-    entries["ppt/slides/slide1.xml"] = strToU8(
-      slide1.replace(
+    for (const [at, change] of Object.entries(files))
+      entries[at] = strToU8(change(strFromU8(entries[at] ?? new Uint8Array())));
+    const file = join(folder, name);
+    await writeFile(file, zipSync(entries));
+    return file;
+  });
+
+/** The fixture `name` with PowerPoint's own id (p14:creationId) on its first slide, in `folder`. */
+const withCreationId = (name: string, folder: string) =>
+  withFiles(name, folder, {
+    "ppt/slides/slide1.xml": (xml) =>
+      xml.replace(
         "</p:sld>",
         '<p:extLst><p:ext uri="{BB962C8B-B14F-4D97-AF65-F5344CB8AC3E}">' +
           '<p14:creationId xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" val="100"/>' +
           "</p:ext></p:extLst></p:sld>",
       ),
-    );
-    const file = join(folder, name);
-    await writeFile(file, zipSync(entries));
-    return file;
   });
+
+/** What `packageIntegrity` says of the deck's file, whatever its slides' parts are named. */
+const issuesOf = (quark: { dataDir: string }, deck: string) =>
+  Effect.sync(() =>
+    packageIntegrity(
+      new Uint8Array(readFileSync(join(quark.dataDir, "decks", deck, "deck.pptx"))),
+    ).issues.map((issue) => issue.replace(/slide\d+\.xml/, "slide")),
+  );
 
 /** The deck's file as it is now, opened as the window opens it. */
 const shown = (quark: { dataDir: string }, deck: string) =>
@@ -513,11 +526,7 @@ it.effect(
       const send = (changeId: string, edits: typeof forward) =>
         quark.call(Decks.edit, { deck, changeId, edits });
       // The fixture's first slide has empty `r:id`s, which go and come back with it.
-      const issues = Effect.sync(() =>
-        packageIntegrity(
-          new Uint8Array(readFileSync(join(quark.dataDir, "decks", deck, "deck.pptx"))),
-        ).issues.map((issue) => issue.replace(/slide\d+\.xml/, "slide")),
-      );
+      const issues = issuesOf(quark, deck);
       const untouched = yield* issues;
       yield* send("gone", forward);
       expect(yield* issues).toEqual([]);
@@ -531,6 +540,116 @@ it.effect(
       );
       yield* send("gone again", forward);
       expect(presentationInfo(yield* shown(quark, deck)).slides).toHaveLength(ids.length - 1);
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+const RELS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const RELS_2018 = "http://schemas.microsoft.com/office/2018/10/relationships";
+const P188 = "http://schemas.microsoft.com/office/powerpoint/2018/8/main";
+/** A relationships part with one more. */
+const related = (id: string, type: string, target: string) => (xml: string) =>
+  xml.replace(
+    "</Relationships>",
+    `<Relationship Id="${id}" Type="${type}" Target="${target}"/></Relationships>`,
+  );
+
+it.effect(
+  "a slide with a threaded comment and an embedded control comes back with both",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const author = "{BBBBBBBB-1111-4222-8333-444444444444}";
+      const comment = "ppt/comments/modernComment_1.xml";
+      const control = "ppt/activeX/activeX1.xml";
+      const path = yield* withFiles("hyperlinks.pptx", yield* scratch, {
+        "[Content_Types].xml": (xml) =>
+          xml.replace(
+            "</Types>",
+            `<Override PartName="/${comment}" ContentType="application/vnd.ms-powerpoint.comments+xml"/>` +
+              '<Override PartName="/ppt/authors.xml" ContentType="application/vnd.ms-powerpoint.authors+xml"/>' +
+              `<Override PartName="/${control}" ContentType="application/vnd.ms-office.activeX+xml"/></Types>`,
+          ),
+        "ppt/_rels/presentation.xml.rels": related("rIdA", `${RELS_2018}/authors`, "authors.xml"),
+        "ppt/authors.xml": () =>
+          `<p188:authorLst xmlns:p188="${P188}"><p188:author id="${author}" name="Ana" initials="A" userId="Ana" providerId="None"/></p188:authorLst>`,
+        "ppt/slides/_rels/slide2.xml.rels": (xml) =>
+          related(
+            "rIdO",
+            `${RELS}/control`,
+            "../activeX/activeX1.xml",
+          )(related("rIdC", `${RELS_2018}/comments`, "../comments/modernComment_1.xml")(xml)),
+        // As PowerPoint names the slide's comment list on the slide.
+        "ppt/slides/slide2.xml": (xml) =>
+          xml.replace(
+            "</p:sld>",
+            `<p:extLst><p:ext uri="{6950BFC3-D8DA-4A85-94F7-54DA5524770B}"><p188:commentRel xmlns:p188="${P188}" r:id="rIdC"/></p:ext></p:extLst></p:sld>`,
+          ),
+        [comment]: () =>
+          `<p188:cmLst xmlns:p188="${P188}" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p188:cm id="{AAAAAAAA-1111-4222-8333-444444444444}" authorId="${author}" created="2026-01-01T00:00:00.000"><p188:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Say more</a:t></a:r></a:p></p188:txBody></p188:cm></p188:cmLst>`,
+        [control]: () => '<ax:ocx xmlns:ax="http://schemas.microsoft.com/office/2006/activeX"/>',
+      });
+      const { id: deck } = yield* quark.call(Decks.importFile, { path });
+      const pkg = yield* shown(quark, deck);
+      const slide = presentationInfo(pkg).slides[1]?.sldId ?? "";
+      const before = heldBy(pkg, slide);
+      expect(before.parts.map(([kind]) => kind)).toEqual(["comments", "control"]);
+      const issues = yield* issuesOf(quark, deck);
+      const { forward, back } = deleteSteps(pkg, [slide]);
+      yield* quark.call(Decks.edit, { deck, changeId: "gone", edits: forward });
+      yield* quark.call(Decks.edit, { deck, changeId: "back", edits: back });
+      const after = yield* shown(quark, deck);
+      expect(heldBy(after, slide)).toEqual(before);
+      expect(slideMark(after, slide)).toBe(slideMark(pkg, slide));
+      expect(yield* issuesOf(quark, deck)).toEqual(issues);
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "slides that link to each other are deleted together, come back linked, and Redo takes them away again; one changed since keeps them all",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const path = yield* withFiles("hyperlinks.pptx", yield* scratch, {
+        // Slide 1 links to slide 3 already; now slide 3 to slide 1 too.
+        "ppt/slides/_rels/slide3.xml.rels": related("rIdBack", `${RELS}/slide`, "slide1.xml"),
+        "ppt/slides/slide3.xml": (xml) =>
+          xml.replace(
+            /<a:rPr([^>]*)><\/a:rPr>/,
+            '<a:rPr$1><a:hlinkClick r:id="rIdBack" action="ppaction://hlinksldjump"/></a:rPr>',
+          ),
+      });
+      const { id: deck } = yield* quark.call(Decks.importFile, { path });
+      const before = yield* shown(quark, deck);
+      const order = (pkg: typeof before) => presentationInfo(pkg).slides.map(({ sldId }) => sldId);
+      const [a = "", b = "", c = ""] = order(before);
+      const linkOf = (pkg: typeof before, slide: string) =>
+        relationshipsOf(pkg, partOf(pkg, slide)).find(({ type }) => type.endsWith("/slide"))
+          ?.target;
+      const { forward, back } = deleteSteps(before, [a, c]);
+      const send = (changeId: string, edits: typeof forward) =>
+        quark.call(Decks.edit, { deck, changeId, edits });
+      const issues = yield* issuesOf(quark, deck);
+      for (const round of ["1", "2"]) {
+        yield* send(`gone ${round}`, forward);
+        expect(order(yield* shown(quark, deck))).toEqual([b]);
+        yield* send(`back ${round}`, back);
+        const after = yield* shown(quark, deck);
+        expect(order(after)).toEqual([a, b, c]);
+        expect([a, c].map((id) => slideMark(after, id))).toEqual(
+          [a, c].map((id) => slideMark(before, id)),
+        );
+        expect([linkOf(after, a), linkOf(after, c)]).toEqual([partOf(after, c), partOf(after, a)]);
+        expect(yield* issuesOf(quark, deck)).toEqual(issues);
+      }
+      yield* edit(quark, deck, [
+        { op: "getSlide", key: { id: c } },
+        { op: "setSlideNotes", slide: { result: 0 }, text: "Changed since" },
+      ]);
+      const refused = yield* send("gone 3", forward).pipe(Effect.flip);
+      expect(refused).toMatchObject({ code: "EDIT_UNKEPT", why: "changed" });
+      expect(order(yield* shown(quark, deck))).toEqual([a, b, c]);
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );
