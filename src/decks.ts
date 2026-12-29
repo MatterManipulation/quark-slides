@@ -73,7 +73,8 @@ export interface Live {
   /** The file of the deck's bytes as the store opened them, for windows to fetch: a deck's
    * bytes are too large for a call's answer. */
   readonly source: string;
-  readonly opened: Opened;
+  /** The deck's file as opened or last saved, which the next save copies untouched parts from. */
+  readonly saved: Ref.Ref<Opened>;
   readonly store: PptxDocumentStore;
   readonly host: AutomationHost;
   /** Runs a batch on `host` whose commit `admit` decides on, seeing the deck as it is and as
@@ -287,7 +288,7 @@ const openBytes = Effect.fn(function* (
   return {
     epoch,
     source,
-    opened: opened(store.package, bytes),
+    saved: yield* Ref.make(opened(store.package, bytes)),
     store,
     host,
     executeAdmitted,
@@ -388,10 +389,12 @@ export const commit = Effect.fn(function* <A>(
       revision: change.toRevision,
       ops: yield* Effect.forEach(change.ops ?? [], (op) => fileMedia(folder(deck.id), op)),
     });
-  yield* writeWhole(
-    deckFile(folder(deck.id)),
-    writeKeeping(live.opened, packageForSave(live.store.package)),
+  const { bytes, saved } = writeKeeping(
+    yield* Ref.get(live.saved),
+    packageForSave(live.store.package),
   );
+  yield* writeWhole(deckFile(folder(deck.id)), bytes);
+  yield* Ref.set(live.saved, saved);
   const slideCount = presentationInfo(live.store.package).slides.length;
   const held = Math.max(heldBefore, highestSlideId(live.store.package));
   const updatedAt = new Date().toISOString();
@@ -594,7 +597,7 @@ export const addDeck = Effect.fn(function* (
   const at = folder(record.id);
   const first =
     convert.length || deck.empty || deck.titled
-      ? writeKeeping(live.opened, packageForSave(live.store.package))
+      ? writeKeeping(yield* Ref.get(live.saved), packageForSave(live.store.package)).bytes
       : bytes;
   yield* Effect.promise(() => mkdir(at, { recursive: true }));
   yield* serial(

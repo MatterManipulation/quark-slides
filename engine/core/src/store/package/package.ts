@@ -412,9 +412,9 @@ function deferrableKind(partName: string, types: ContentTypeIndex): 'slide' | 'n
  * has not been read parses here; one that did not parse refuses the write (it throws), so a
  * stand-in never leaves the session.
  *
- * `kept` gives a part's entry in the file it was read from, to write instead. It gets the part as
- * it will be saved, which `savedPictureParts` may have rewritten, so it must check that the part is
- * still its own.
+ * `kept` gives a part's entry in the file it was read from or last written to, to write instead.
+ * It gets the part as it will be saved, which `savedPictureParts` may have rewritten, so it must
+ * check that the part is still its own.
  */
 export function writePptx(
   pkg: PptxPackage,
