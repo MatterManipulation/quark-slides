@@ -1,4 +1,4 @@
-import { type QuarkClient, useRead } from "@matter/sdk/window";
+import { type QuarkClient, useComputer, useRead } from "@matter/sdk/window";
 import { ListState } from "@matter/ui";
 import { type CSSProperties, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { type PptxPackage, presentationInfo, readPptx } from "../engine/core/src/store/index.ts";
@@ -46,20 +46,40 @@ function useVersion(client: Client, deck: string, version: number): VersionRead 
 }
 
 /** The slides changed since the deck's latest kept version: those whose part differs, and
- * those it lacked. */
-export function useChangedSince(deck: string, latest: number | undefined, now: PptxPackage) {
+ * those it lacked. While `behind`, the deck lacks changes that version may have: what was said
+ * before stands. */
+export function useChangedSince(
+  deck: string,
+  latest: number | undefined,
+  now: PptxPackage,
+  behind: boolean,
+) {
   const read = useRead(
     Decks.versionMarks,
     latest === undefined ? undefined : { deck, version: latest },
   );
+  // A read lost with the connection is asked again once the deck's computer is back.
+  const reached = useComputer()?.reached;
+  const again = useEffectEvent(() => {
+    if (read.kind === "failed") read.again();
+  });
+  useEffect(() => {
+    if (reached) again();
+  }, [reached]);
   const marks = read.kind === "ready" ? read.value : undefined;
-  return useMemo(() => {
+  const before = useRef<ReadonlySet<string>>(new Set());
+  const changed = useMemo(() => {
+    if (behind) return before.current;
     if (!marks) return new Set<string>();
     const changed = Object.entries(slideMarks(now)).filter(
       ([slide, mark]) => marks[slide] !== mark,
     );
     return new Set(changed.map(([slide]) => slide));
-  }, [marks, now]);
+  }, [marks, now, behind]);
+  useEffect(() => {
+    before.current = changed;
+  }, [changed]);
+  return changed;
 }
 
 /** Slide `slide` as version `version` kept it, painted to look at beside the slide shown. */

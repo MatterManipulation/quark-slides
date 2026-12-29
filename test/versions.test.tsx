@@ -25,6 +25,10 @@ import { views } from "../ui/views.js";
 vi.mock("../ui/fonts.js", () => ({ carriedFaces: async () => [], harfBuzz: async () => {} }));
 afterEach(() => vi.unstubAllGlobals());
 
+/** A one-pixel PNG. */
+const PIXEL =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
 const at = "2026-11-26T10:00:00.000Z";
 const deck: DeckRecord = {
   id: "d1",
@@ -90,13 +94,25 @@ it("dots the slides changed since the last version, and fetches no version's fil
   const versions = [source];
   const opened = store.revision;
   const changes: Change[] = [];
-  store.subscribe((change) =>
-    changes.push({ revision: change.toRevision - opened, ops: [...(change.ops ?? [])] as never }),
-  );
+  store.subscribe((change) => {
+    // The feed names an added picture by its file, which the window fetches.
+    const ops = (change.ops ?? []).map((op) =>
+      op.op === "addPart" && "base64" in op ? { op: op.op, part: op.part, file: "/photo" } : op,
+    );
+    changes.push({ revision: change.toRevision - opened, ops: ops as never });
+  });
 
   const fetched: string[] = [];
+  let send = () => {};
+  const sent = new Promise<void>((resolve) => {
+    send = resolve;
+  });
   vi.stubGlobal("fetch", async (url: string) => {
     fetched.push(String(url));
+    if (String(url).endsWith("/photo")) {
+      await sent;
+      return new Response(Buffer.from(PIXEL, "base64"));
+    }
     return new Response(source as BodyInit);
   });
   vi.stubGlobal(
@@ -115,9 +131,11 @@ it("dots the slides changed since the last version, and fetches no version's fil
   };
   port.on(Decks.source, () => ({ epoch: "e1", path: "/opened.pptx" }));
   port.on(Decks.version, ({ version }) => ({ path: `/v${version}.pptx` }));
-  port.on(Decks.versionMarks, ({ version }) =>
-    slideMarks(pkgOf(versions[version - 1] ?? new Uint8Array())),
-  );
+  const answerMarks = () =>
+    port.on(Decks.versionMarks, ({ version }) =>
+      slideMarks(pkgOf(versions[version - 1] ?? new Uint8Array())),
+    );
+  answerMarks();
   tell();
 
   const client = testClient({ fileUrl: (path) => `local-file://${path}` });
@@ -157,6 +175,25 @@ it("dots the slides changed since the last version, and fetches no version's fil
   await dots([false, false]);
   await change({ op: "addSlide", index: 0 });
   await dots([true, false, false]);
+
+  // A version kept with a change whose picture is still on its way: the dots wait for it.
+  const shape = { kind: "picture", base64: PIXEL };
+  run(slideAt(1), { op: "addShape", container: { result: 0 }, shape });
+  await keep();
+  await vi.waitFor(() => expect(fetched).toContain("local-file:///photo"), 5000);
+  await dots([true, false, false]);
+  send();
+  await dots([false, false, false]);
+
+  // A version kept as the connection dropped: its marks are asked for again once it is back.
+  const back = peers.away("This computer");
+  port.fail(Decks.versionMarks, { code: "UNREACHED", message: "Away." });
+  await keep();
+  await dots([false, false, false]);
+  answerMarks();
+  await act(async () => back());
+  await change(slideAt(0), { op: "setSlideHidden", slide: { result: 0 }, hidden: false });
+  await dots([false, true, false]);
   await act(async () => root.unmount());
-  expect(fetched).toEqual(["local-file:///opened.pptx"]);
+  expect(fetched).toEqual(["local-file:///opened.pptx", "local-file:///photo"]);
 });
