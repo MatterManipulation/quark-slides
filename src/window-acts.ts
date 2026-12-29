@@ -5,14 +5,25 @@
 // edit, which it must not set back.
 import { Person } from "@matter/sdk/backend";
 import * as Effect from "effect/Effect";
-import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
 import { notesText } from "../engine/core/src/automation/commands/notes-commands.ts";
+import { OpBatch } from "../engine/core/src/automation/commands/op-batch.ts";
+import { packageForSave } from "../engine/core/src/automation/commands/save-repair.ts";
+import { deleteSlidesAt } from "../engine/core/src/automation/commands/slide-commands.ts";
+import { importSlides } from "../engine/core/src/automation/commands/slide-import.ts";
+import { normalizePresentation } from "../engine/core/src/automation/commands/slide-sections.ts";
 import type { AutomationHost } from "../engine/core/src/automation/index.ts";
-import { presentationInfo, readPptx } from "../engine/core/src/store/index.ts";
+import {
+  type PptxPackage,
+  presentationInfo,
+  readPptx,
+  relationshipsOf,
+} from "../engine/core/src/store/index.ts";
+import { savedPictureParts } from "../engine/core/src/store/package/saved-pictures.ts";
 import {
   commit,
   commitOnce,
+  type Deleted,
   find,
   keepVersion,
   type Live,
@@ -33,20 +44,33 @@ const _COVER_WIDTH = 480;
 
 type Why = typeof UnkeptWhy.Type;
 
-/** Deleted slides of this run, by id, so Undo brings one back whole, its id and comments
- * kept: each as the one-slide deck the engine exports. */
-export type Trash = Ref.Ref<ReadonlyMap<string, string>>;
-export const makeTrash = Ref.make<ReadonlyMap<string, string>>(new Map());
-
 const slideIds = (live: Live) =>
   presentationInfo(live.store.package).slides.map((slide) => slide.sldId);
 
-/** Runs one op on the slide `id` (its `slide`, or `slides` for an export), which the deck
- * takes: a refusal is a bug, and fails the change whole. */
+/** The deleted slide `id` as `pkg` has it, for Undo to bring back as it is. */
+const deleted = (pkg: PptxPackage, id: string): Deleted => {
+  const batch = new OpBatch(pkg);
+  normalizePresentation(batch);
+  const { slides } = presentationInfo(batch.pkg);
+  const others = slides.flatMap(({ sldId }, at) => (sldId === id ? [] : [at]));
+  if (others.length > 0) deleteSlidesAt(batch, others);
+  // The parts that leaves, each as it is here: deleting the others drops the links to them.
+  // A map of its own, as an edited package reads through the whole deck's.
+  const parts = new Map([...pkg.parts].filter(([name]) => batch.pkg.parts.has(name)));
+  const linked = relationshipsOf(pkg, slides.find(({ sldId }) => sldId === id)?.partName ?? "");
+  return {
+    // As a save writes it: no emptied comment list, which can't be brought back, and no
+    // picture replaced since.
+    deck: { parts: new Map(savedPictureParts(packageForSave({ parts }))) },
+    links: slides.filter(({ partName }) => linked.some(({ target }) => target === partName)),
+  };
+};
+
+/** Runs one op on the slide `id`, which the deck takes: a refusal is a bug, and fails the
+ * change whole. */
 const onSlide = (host: AutomationHost, id: string, op: Record<string, unknown>) => {
-  const target = op.op === "exportSlides" ? { slides: [{ result: 0 }] } : { slide: { result: 0 } };
   const done = host.execute({
-    operations: [{ op: "getSlide", key: { id } }, { ...op, ...target } as never],
+    operations: [{ op: "getSlide", key: { id } }, { ...op, slide: { result: 0 } } as never],
   });
   if (!done.ok)
     throw new Error(
@@ -100,7 +124,7 @@ const isSlideId = (id: string) => /^\d+$/.test(id) && Number(id) >= 256 && Numbe
 /** Applies the person's edits in order on the deck's store, inside `commit`. An edit of a thing
  * that can't keep refuses itself alone: words typed before or after it stay. A slide's edit that
  * can't keep refuses the rest too, which may be of that slide. Answers the first refusal. */
-const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string, string>) => {
+const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string, Deleted>) => {
   const run = (ops: Parameters<Live["store"]["transact"]>[0]) => {
     if (ops.length === 0) return;
     const done = live.store.transact(ops, { label: "person", recordsHistory: false });
@@ -155,9 +179,7 @@ const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string,
         if (at < 0) break;
         if (edit.expect !== undefined && slideMark(live.store.package, edit.slide) !== edit.expect)
           return "changed";
-        const exported = onSlide(live.host, edit.slide, { op: "exportSlides" });
-        if (exported?.status === "ok" && exported.value.kind === "base64")
-          trash.set(edit.slide, exported.value.base64);
+        trash.set(edit.slide, deleted(live.store.package, edit.slide));
         onSlide(live.host, edit.slide, { op: "deleteSlide" });
         break;
       }
@@ -178,20 +200,24 @@ const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string,
         }
         const kept = trash.get(edit.slide);
         if (!kept) return "lost";
-        const after = ids[Math.min(edit.at, ids.length) - 1];
-        const done = live.host.execute({
-          operations: [
-            {
-              op: "insertSlides",
-              base64: kept,
-              options: {
-                formatting: "useDestinationTheme",
-                ...(after ? { targetSlideId: after } : {}),
-              },
-            },
-          ],
+        const batch = live.batch();
+        normalizePresentation(batch);
+        const { slides } = presentationInfo(batch.pkg);
+        importSlides(batch, {
+          source: kept.deck,
+          slides: [0],
+          after: Math.min(edit.at, ids.length) - 1,
+          formatting: "useDestinationTheme",
+          back: {
+            links: new Map(
+              kept.links.flatMap(({ sldId, partName }) => {
+                const now = slides.find((slide) => slide.sldId === sldId);
+                return now ? [[partName, now.partName]] : [];
+              }),
+            ),
+          },
         });
-        if (!done.ok) throw new Error("A deleted slide didn't come back");
+        run(batch.ops);
         const made = slideIds(live).find((id) => !ids.includes(id));
         if (made) renameSlide(live, made, edit.slide);
         trash.delete(edit.slide);
@@ -205,14 +231,11 @@ const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string,
 
 export const makeWindowActs = (open: Open) =>
   Effect.gen(function* () {
-    /** Each deck's slides the person deleted this run, by slide id, for Undo to bring back: a
-     * deck and its duplicate share slide ids. */
-    const trashes = new Map<string, Map<string, string>>();
     const trashOf = (deck: string) => {
-      const known = trashes.get(deck);
+      const known = open.trashes.get(deck);
       if (known) return known;
-      const made = new Map<string, string>();
-      trashes.set(deck, made);
+      const made = new Map<string, Deleted>();
+      open.trashes.set(deck, made);
       return made;
     };
     const { serial, folder } = yield* SlidesLibrary;

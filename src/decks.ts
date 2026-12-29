@@ -21,6 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import type { OpBatch } from "../engine/core/src/automation/commands/op-batch.ts";
 import { openStore } from "../engine/core/src/automation/commands/open-store.ts";
 import { packageForSave } from "../engine/core/src/automation/commands/save-repair.ts";
 import { createAutomationHost } from "../engine/core/src/automation/host.ts";
@@ -77,6 +78,8 @@ export interface Live {
   readonly saved: Ref.Ref<Opened>;
   readonly store: PptxDocumentStore;
   readonly host: AutomationHost;
+  /** A batch over the deck as it is, whose new parts and slides take names and ids none had. */
+  readonly batch: () => OpBatch;
   /** Runs a batch on `host` whose commit `admit` decides on, seeing the deck as it is and as
    * the batch staged it: refused, nothing is published; admitted, that staged deck is. */
   readonly executeAdmitted: (
@@ -212,6 +215,15 @@ export interface Open {
   readonly decks: Ref.Ref<ReadonlyMap<string, Live>>;
   readonly feeds: Ref.Ref<ReadonlyMap<string, SubscriptionRef.SubscriptionRef<DeckLive>>>;
   readonly applied: Ref.Ref<ReadonlyMap<string, readonly AppliedChange[]>>;
+  /** Each deck's slides the person deleted this run, by slide id, for Undo to bring back whole:
+   * a deck and its duplicate share slide ids. */
+  readonly trashes: Map<string, Map<string, Deleted>>;
+}
+
+/** A slide deleted: its deck with it alone, and the other slides it links to. */
+export interface Deleted {
+  readonly deck: PptxPackage;
+  readonly links: readonly { readonly sldId: string; readonly partName: string }[];
 }
 
 export const makeOpen = Effect.gen(function* () {
@@ -221,6 +233,7 @@ export const makeOpen = Effect.gen(function* () {
       new Map(),
     ),
     applied: yield* Ref.make<ReadonlyMap<string, readonly AppliedChange[]>>(new Map()),
+    trashes: new Map(),
   } satisfies Open;
 });
 
@@ -264,7 +277,7 @@ const hostOver = (store: PptxDocumentStore, measurer: Measurer, slideIdsAbove?: 
       admit = undefined;
     }
   };
-  return { host, executeAdmitted };
+  return { host, executeAdmitted, batch: () => port.batch(store.package) };
 };
 
 /** A store over `bytes`, which the caller already knows read. */
@@ -284,7 +297,7 @@ const openBytes = Effect.fn(function* (
 ) {
   const { measurer } = yield* SlidesLibrary;
   const store = yield* storeOf(bytes);
-  const { host, executeAdmitted } = hostOver(store, yield* measurer, slideIdsAbove);
+  const { host, executeAdmitted, batch } = hostOver(store, yield* measurer, slideIdsAbove);
   return {
     epoch,
     source,
@@ -292,6 +305,7 @@ const openBytes = Effect.fn(function* (
     store,
     host,
     executeAdmitted,
+    batch,
   } satisfies Live;
 });
 
@@ -752,6 +766,7 @@ export const deleteDeck = Effect.fn(function* (open: Open, ref: string) {
         left.delete(deck.id);
         return left;
       });
+      open.trashes.delete(deck.id);
       yield* Effect.promise(() => rm(folder(deck.id), { recursive: true, force: true }));
       return { id: deck.id, name: deck.name };
     }),
