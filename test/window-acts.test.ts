@@ -11,7 +11,7 @@ import * as Effect from "effect/Effect";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { openStore } from "../engine/core/src/automation/commands/open-store.ts";
 import { presentationInfo, readPptx } from "../engine/core/src/store/index.ts";
-import { partNow, thingsOf } from "../src/person-edits.js";
+import { partNow, slideMarks, thingsOf } from "../src/person-edits.js";
 import { Decks, Tools } from "../src/service.js";
 import { addSteps, duplicateSteps } from "../ui/slide-steps.js";
 import { edit, fill, layoutId, quarkFolder, scratch } from "./support.js";
@@ -295,7 +295,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const quark = yield* yes();
-      const { deck } = yield* threeSlides(quark);
+      const { deck, slides } = yield* threeSlides(quark);
       const kept = yield* quark.call(Decks.saveVersion, { deck, note: "First draft" });
       expect(kept.version).toBeGreaterThan(1);
       const version = yield* quark.call(Decks.version, { deck, version: kept.version });
@@ -303,6 +303,17 @@ it.effect(
       expect(read.ok && presentationInfo(read.pkg).slides.length).toBe(3);
       const missing = yield* quark.call(Decks.version, { deck, version: 99 }).pipe(Effect.flip);
       expect(missing).toMatchObject({ code: "VERSION_NOT_FOUND" });
+
+      // What a window compares its slides with to dot those changed since: the version's
+      // marks, which stay the version's while the deck changes.
+      const marks = () => quark.call(Decks.versionMarks, { deck, version: kept.version });
+      expect(yield* marks()).toEqual(slideMarks(yield* shown(quark, deck)));
+      yield* fill(quark, deck, slides[1] ?? "", "Changed since");
+      const now = slideMarks(yield* shown(quark, deck));
+      const then = yield* marks();
+      expect(slides.map((slide) => then[slide] === now[slide])).toEqual([true, false, true]);
+      const none = yield* quark.call(Decks.versionMarks, { deck, version: 99 }).pipe(Effect.flip);
+      expect(none).toMatchObject({ code: "VERSION_NOT_FOUND" });
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );

@@ -59,7 +59,8 @@ import {
 } from "./errors.js";
 import { SlidesLibrary } from "./library.js";
 import { type PictureFile, slideSvg } from "./look.js";
-import type { AgentRecord, Change, DeckLive, DeckRecord, Reason, SlidePreview } from "./model.js";
+import type { AgentRecord, Change, DeckLive, DeckRecord, Reason } from "./model.js";
+import { SlidePreview } from "./model.js";
 import { isTemplate, type Opened, opened, writeKeeping } from "./package-bytes.js";
 import type { Measurer } from "./text.js";
 
@@ -263,7 +264,15 @@ const hostOver = (store: PptxDocumentStore, measurer: Measurer, slideIdsAbove?: 
   return { host, executeAdmitted };
 };
 
-/** A store and host over `bytes`, which the caller already knows read. */
+/** A store over `bytes`, which the caller already knows read. */
+const storeOf = (bytes: Uint8Array) => {
+  const read = readPptx(bytes);
+  return read.ok
+    ? Effect.succeed(openStore(read.pkg))
+    : Effect.die(new Error(`A kept deck didn't read: ${read.error.reason}`));
+};
+
+/** That store and a host over it. */
 const openBytes = Effect.fn(function* (
   bytes: Uint8Array,
   epoch = randomUUID(),
@@ -271,10 +280,7 @@ const openBytes = Effect.fn(function* (
   slideIdsAbove?: number,
 ) {
   const { measurer } = yield* SlidesLibrary;
-  const read = readPptx(bytes);
-  if (!read.ok)
-    return yield* Effect.die(new Error(`A kept deck didn't read: ${read.error.reason}`));
-  const store = openStore(read.pkg);
+  const store = yield* storeOf(bytes);
   const { host, executeAdmitted } = hostOver(store, yield* measurer, slideIdsAbove);
   return {
     epoch,
@@ -323,6 +329,14 @@ export const liveOf = Effect.fn(function* (open: Open, deck: DeckRecord) {
     changes: [],
   }));
   return live;
+});
+
+/** How many slides `deck` has: its record's count, or the deck's own where the record has none. */
+export const slideCountOf = Effect.fn(function* (open: Open, deck: DeckRecord) {
+  if (deck.slideCount !== undefined) return deck.slideCount;
+  const { serial } = yield* SlidesLibrary;
+  const live = yield* serial(liveOf(open, deck));
+  return presentationInfo(live.store.package).slides.length;
 });
 
 /** Tells any open window of `deck` to move to `slide`, each call with a fresh id so even a
@@ -823,7 +837,59 @@ export const readDeckMedia = Effect.fn(function* (ref: string, name: string, off
   return read;
 });
 
-/** A lightweight SVG preview of one slide (the named slide, or the first) for gluons and cards. */
+/** A deck's cover as last drawn, beside the deck. */
+const coverFile = (folder: string) => join(folder, "cover.json");
+const KeptCoverJson = Schema.fromJsonString(
+  Schema.Struct({ stamp: Schema.String, preview: SlidePreview }),
+);
+
+/** What a cover is drawn from: the deck's file, by its own number, time and size (each save is a
+ * new file, so two of one size within a clock's tick differ), and this build of Slides, by its
+ * folder, which Matter names by the hash of all it holds (a version number can outlive a change
+ * of how slides are painted). */
+const coverStamp = Effect.fn(function* (deck: string) {
+  const { files, folder } = yield* SlidesLibrary;
+  const { ino, mtimeNs, size } = yield* Effect.tryPromise(() =>
+    stat(deckFile(folder(deck)), { bigint: true }),
+  );
+  return `${ino}:${mtimeNs}:${size}:${files.href}`;
+});
+
+/** The cover kept for `deck`, if it is still that deck's; one that doesn't read is drawn again. */
+const keptCover = Effect.fn(
+  function* (deck: DeckRecord) {
+    const { folder } = yield* SlidesLibrary;
+    const raw = yield* Effect.tryPromise(() => readFile(coverFile(folder(deck.id)), "utf8"));
+    const { stamp, preview } = yield* Schema.decodeUnknownEffect(KeptCoverJson)(raw);
+    return stamp === (yield* coverStamp(deck.id)) ? { ...preview, name: deck.name } : undefined;
+  },
+  Effect.orElseSucceed(() => undefined),
+);
+
+/** Draws `deck`'s cover and keeps it, but for one whose pictures are files, which opening the
+ * deck removes, or one of an open deck whose last change didn't reach its file. In the lane. */
+const drawCover = Effect.fn(function* <E, R>(
+  open: Open,
+  deck: string,
+  draw: Effect.Effect<SlidePreview, E, R>,
+) {
+  const { folder } = yield* SlidesLibrary;
+  const stamp = yield* Effect.orDie(coverStamp(deck));
+  const preview = yield* draw;
+  const live = (yield* Ref.get(open.decks)).get(deck);
+  const unwritten =
+    live &&
+    live.store.revision !== (yield* SubscriptionRef.get(yield* feedOf(open, deck))).revision;
+  if (preview.pictures.length > 0 || unwritten) return preview;
+  yield* Schema.encodeEffect(KeptCoverJson)({ stamp, preview }).pipe(
+    Effect.flatMap((json) => writeWhole(coverFile(folder(deck)), Buffer.from(json, "utf8"))),
+    Effect.catchCause((cause) => Effect.logWarning("A deck's cover wasn't kept", cause)),
+  );
+  return preview;
+});
+
+/** A lightweight SVG preview of one slide (the named slide, or the first, the deck's cover) for
+ * gluons and cards. */
 export const previewOf = Effect.fn(function* (
   open: Open,
   ref: string,
@@ -831,50 +897,59 @@ export const previewOf = Effect.fn(function* (
 ): Effect.fn.Return<SlidePreview, DeckNotFound | SlideNotFound, SlidesLibrary> {
   const { serial, measurer, folder } = yield* SlidesLibrary;
   const deck = yield* find(ref);
-  return yield* serial(
-    Effect.gen(function* () {
-      const live = yield* liveOf(open, deck);
-      const info = presentationInfo(live.store.package);
-      const slideCount = info.slides.length;
-      if (slideCount === 0) {
-        if (slideId !== undefined) return yield* new SlideNotFound({ slide: slideId });
-        return {
-          deck: deck.id,
-          name: deck.name,
-          slideCount: 0,
-          fonts: [],
-          pictures: [],
-          width: PREVIEW_WIDTH,
-          height: Math.round((PREVIEW_WIDTH * 9) / 16),
-        };
-      }
-      const index =
-        slideId === undefined ? 0 : info.slides.findIndex((slide) => slide.sldId === slideId);
-      if (index < 0) return yield* new SlideNotFound({ slide: slideId ?? "" });
-      const target = info.slides[index];
-      const painted = slideSvg(
-        live.store.package,
-        index,
-        yield* measurer,
-        mediaFolder(folder(deck.id)),
-        PREVIEW_WIDTH,
-      );
-      if (!painted || !target) return yield* new SlideNotFound({ slide: slideId ?? "" });
-      yield* keepPictures(painted.files);
+  const isCover = slideId === undefined;
+  const draw = Effect.gen(function* () {
+    // A deck opened for its cover alone would stay in memory for the run.
+    const live = isCover ? (yield* Ref.get(open.decks)).get(deck.id) : yield* liveOf(open, deck);
+    const file = Effect.promise(() => readFile(deckFile(folder(deck.id))));
+    const { package: pkg } =
+      live?.store ?? (yield* Effect.flatMap(file, (bytes) => storeOf(new Uint8Array(bytes))));
+    const info = presentationInfo(pkg);
+    const slideCount = info.slides.length;
+    if (slideCount === 0) {
+      if (slideId !== undefined) return yield* new SlideNotFound({ slide: slideId });
       return {
         deck: deck.id,
         name: deck.name,
-        slideCount,
-        slideId: target.sldId,
-        slideNumber: index + 1,
-        svg: painted.svg,
-        fonts: painted.fonts,
-        pictures: painted.pictures,
-        width: painted.width,
-        height: painted.height,
+        slideCount: 0,
+        fonts: [],
+        pictures: [],
+        width: PREVIEW_WIDTH,
+        height: Math.round((PREVIEW_WIDTH * 9) / 16),
       };
-    }),
-  );
+    }
+    const index = isCover ? 0 : info.slides.findIndex((slide) => slide.sldId === slideId);
+    if (index < 0) return yield* new SlideNotFound({ slide: slideId ?? "" });
+    const target = info.slides[index];
+    const painted = slideSvg(
+      pkg,
+      index,
+      yield* measurer,
+      mediaFolder(folder(deck.id)),
+      PREVIEW_WIDTH,
+    );
+    if (!painted || !target) return yield* new SlideNotFound({ slide: slideId ?? "" });
+    // Opening the deck later would remove the pictures written here.
+    if (painted.files.length > 0) yield* liveOf(open, deck);
+    yield* keepPictures(painted.files);
+    return {
+      deck: deck.id,
+      name: deck.name,
+      slideCount,
+      slideId: target.sldId,
+      slideNumber: index + 1,
+      svg: painted.svg,
+      fonts: painted.fonts,
+      pictures: painted.pictures,
+      width: painted.width,
+      height: painted.height,
+    };
+  });
+  const kept = isCover ? yield* keptCover(deck) : undefined;
+  if (kept) return kept;
+  // A deck deleted while this waited for the lane is found no more.
+  const drawn = isCover ? drawCover(open, deck.id, draw) : draw;
+  return yield* serial(Effect.andThen(find(deck.id), drawn));
 });
 
 /** The name a file gives a deck: its own name, without the extension. */

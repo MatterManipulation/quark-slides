@@ -1,5 +1,5 @@
 // Adapted from docx-editor/packages/core/src/store/package/zip.ts at 7cd3776a (EigenPal).
-// It also holds fixes that DOCX Editor does not have yet: S1, S6, K1, P6, W1.
+// It also holds what DOCX Editor does not have yet: S1, S6, K1, P6, W1, and packed entries.
 // Keep it equal to that file plus those fixes.
 // Bounded ZIP read/write over fflate (document-engine task 2.3 / design D14).
 // Reading enforces entry-count, total-decompressed-size and archive-ratio ceilings
@@ -7,9 +7,9 @@
 // (path-traversal guard) BEFORE the bytes are handed on. Writing produces a
 // deterministic archive.
 
-import { unzipSync } from 'fflate';
+import { inflateSync, strFromU8, unzipSync } from 'fflate';
 import { normalizePartName, partNameKey, zipItemName } from './opc-names.ts';
-import { writeZipEntriesSteps } from './zip-write.ts';
+import { isPacked, type PackedEntry, writeZipEntriesSteps, type ZipContent } from './zip-write.ts';
 
 /**
  * Why a zip was refused at the trust boundary.
@@ -119,9 +119,9 @@ const u64 = (d: Uint8Array, p: number): number => u32(d, p) + u32(d, p + 4) * 0x
  * ignores the declared size, so directory records that all point at one stored entry would
  * inflate the same bytes again and again. This walks the central directory exactly as fflate
  * does (same end record, same zip64 fields) and needs at least 46 bytes per record, so it is
- * linear in the input.
+ * linear in the input. Returns each entry it walked, by its name there.
  */
-function checkLayout(d: Uint8Array): ZipRejection | null {
+function checkLayout(d: Uint8Array): ZipRejection | [name: string, entry: PackedEntry][] {
   const n = d.length;
   if (n < 22) return 'inflate-error';
   let e = n - 22;
@@ -141,6 +141,7 @@ function checkLayout(d: Uint8Array): ZipRejection | null {
     }
   }
   const spans: [number, number][] = [];
+  const entries: [name: string, entry: PackedEntry][] = [];
   let compressedTotal = 0;
   for (let i = 0; i < count; i += 1) {
     if (offset + 46 > n || u32(d, offset) !== 0x02014b50) return 'inflate-error';
@@ -158,18 +159,37 @@ function checkLayout(d: Uint8Array): ZipRejection | null {
       size = wide.size;
       local = wide.local;
     }
+    const record = offset;
     offset = extraStart + extraLength + u16(d, offset + 32);
     if (local + 30 > n) return 'inflate-error';
     const dataStart = local + 30 + u16(d, local + 26) + u16(d, local + 28);
     if (dataStart + size > n) return 'inflate-error';
     compressedTotal += size;
     spans.push([local, dataStart + size]);
+    entries.push([
+      strFromU8(d.subarray(record + 46, extraStart), !(u16(d, record + 8) & 0x800)),
+      {
+        method: u16(d, record + 10) as PackedEntry['method'],
+        crc: u32(d, record + 16),
+        size: u32(d, record + 24),
+        compressed: d.subarray(dataStart, dataStart + size),
+      },
+    ]);
   }
   if (compressedTotal > n) return 'overlapping-entries';
   spans.sort((a, b) => a[0] - b[0]);
   for (let i = 1; i < spans.length; i += 1)
     if (spans[i]![0] < spans[i - 1]![1]) return 'overlapping-entries';
-  return null;
+  return entries;
+}
+
+/**
+ * The entries of an archive that {@link readZip} read, still compressed, by their names there.
+ * Sizes and checksums are what the directory declares: nothing here inflates an entry to check.
+ */
+export function packedEntries(bytes: Uint8Array): readonly [name: string, entry: PackedEntry][] {
+  const layout = checkLayout(bytes);
+  return typeof layout === 'string' ? [] : layout;
 }
 
 /** The zip64 extra field values that fflate substitutes for 0xFFFFFFFF markers. */
@@ -214,7 +234,7 @@ export function readZip(bytes: Uint8Array, limits: ZipLimits = DEFAULT_ZIP_LIMIT
   if (!caps) return { ok: false, reason: 'invalid-limits' };
   if (!(bytes instanceof Uint8Array)) return { ok: false, reason: 'inflate-error' };
   const layout = checkLayout(bytes);
-  if (layout) return { ok: false, reason: layout };
+  if (typeof layout === 'string') return { ok: false, reason: layout };
   let entryCount = 0;
   let totalUncompressed = 0;
   let badDetail: string | undefined;
@@ -316,9 +336,10 @@ export function isPrecompressed(d: Uint8Array): boolean {
  *  traversal/encoded/normalized-alias name from an untrusted serialized model can
  *  never be smuggled into a ZIP entry (write-side path-traversal guard). The name is
  *  encoded, never decoded again: the entry reads back as exactly the same part name.
- *  Already-compressed media is stored, not deflated a second time. The archive stays within
- *  the ratio cap of {@link DEFAULT_ZIP_LIMITS}, so a document that opened opens again. */
-export function writeZip(entries: ReadonlyMap<string, Uint8Array>): Uint8Array {
+ *  Already-compressed media is stored, not deflated a second time, and a packed entry's data
+ *  is copied. The archive stays within the ratio cap of {@link DEFAULT_ZIP_LIMITS}, so a
+ *  document that opened opens again. */
+export function writeZip(entries: ReadonlyMap<string, ZipContent>): Uint8Array {
   const steps = writeZipSteps(entries);
   for (;;) {
     const next = steps.next();
@@ -333,9 +354,9 @@ export function writeZip(entries: ReadonlyMap<string, Uint8Array>): Uint8Array {
  * @internal
  */
 export function writeZipSteps(
-  entries: ReadonlyMap<string, Uint8Array>
+  entries: ReadonlyMap<string, ZipContent>
 ): Generator<void, Uint8Array> {
-  const named = new Map<string, Uint8Array>();
+  const named = new Map<string, ZipContent>();
   const seen = new Set<string>();
   for (const [partName, data] of entries) {
     const item = zipItemName(partName);
@@ -370,12 +391,12 @@ function writtenSizes(zip: Uint8Array): [compressed: number, size: number][] {
  * never open again. When the archive is past the cap, the entries that shrank the most are
  * stored instead, as few as bring it under the cap, and the archive is written once more.
  */
-function* writeReadable(entries: ReadonlyMap<string, Uint8Array>): Generator<void, Uint8Array> {
+function* writeReadable(entries: ReadonlyMap<string, ZipContent>): Generator<void, Uint8Array> {
   // One view object per entry, so storing one entry never stores another that shares its bytes.
-  const named = new Map<string, Uint8Array>();
-  const views = new Set<Uint8Array>();
+  const named = new Map<string, ZipContent>();
+  const views = new Set<ZipContent>();
   for (const [name, data] of entries) {
-    const view = views.has(data) ? data.subarray() : data;
+    const view = !isPacked(data) && views.has(data) ? data.subarray() : data;
     views.add(view);
     named.set(name, view);
   }
@@ -390,18 +411,24 @@ function* writeReadable(entries: ReadonlyMap<string, Uint8Array>): Generator<voi
     if (counted <= ZIP_RATIO_EXEMPT_BYTES || counted / Math.max(1, zip.length) <= maxRatio)
       return zip;
     // Storing an entry grows the archive by what deflate saved on it; take the biggest savings.
-    const savings: [gain: number, data: Uint8Array][] = [];
+    const savings: [gain: number, name: string][] = [];
     let index = 0;
-    for (const data of named.values()) {
+    for (const name of named.keys()) {
       const [compressed, size] = sizes[index]!;
       index += 1;
-      if (!store(data) && size > compressed) savings.push([size - compressed, data]);
+      if (size > compressed) savings.push([size - compressed, name]);
     }
     if (savings.length === 0) return zip;
     savings.sort((a, b) => b[0] - a[0]);
     let missing = counted / maxRatio - zip.length;
-    for (const [gain, data] of savings) {
-      forced.add(data);
+    for (const [gain, name] of savings) {
+      const data = named.get(name)!;
+      const whole =
+        isPacked(data)
+          ? inflateSync(data.compressed, { out: new Uint8Array(data.size) })
+          : data;
+      named.set(name, whole);
+      forced.add(whole);
       missing -= gain;
       if (missing < 0) break;
     }
