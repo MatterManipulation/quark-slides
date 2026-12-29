@@ -109,9 +109,12 @@
   color: var(--matter-text-secondary);
 }
 
-/* As tall as the slide it becomes, so a card drawn as it is scrolled to moves nothing. */
+/* As tall as the 16:9 slide it becomes, so a card drawn as it is scrolled to moves nothing. */
 .slides-card-empty[data-drawing],
 .slides-card-stage:empty {
+  box-sizing: content-box;
+  width: auto;
+  padding: 12px;
   aspect-ratio: 16 / 9;
-  max-height: 260px;
+  max-height: 236px;
 }

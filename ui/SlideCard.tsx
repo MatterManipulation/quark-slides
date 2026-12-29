@@ -4,7 +4,6 @@
 
 import type { QuarkClient } from "@matter/sdk/window";
 import { type CardPropsOf, useCall, useComputer, useLive } from "@matter/sdk/window";
-import { useWindowInSight } from "@matter/ui";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import type { DeckRecord, SlidePreview } from "../src/model.js";
 import { Decks } from "../src/service.js";
@@ -12,7 +11,9 @@ import { SlideSvg } from "./SlideSvg.js";
 import type { views } from "./views.js";
 import "./integration.css";
 
-/** How long a card in sight waits to ask again after Matter refused its ask or it was cut off. */
+/** What passes by itself: Matter refused the ask for too many at once, or it was cut off. A card
+ * in sight then asks again; any other failure waits for the deck to change. */
+const PASSES = new Set(["QUARK_BUSY", "ABORTED", "COMPUTER_AWAY", "COMPUTER_DIDNT_ANSWER"]);
 const ASK_AGAIN_MS = 2000;
 
 const countLabel = (slides: number | undefined) =>
@@ -32,7 +33,7 @@ const findDeck = (decks: readonly DeckRecord[], ref: string): DeckRecord | undef
   return named.length === 1 ? named[0] : undefined;
 };
 
-/** Whether the person can see `at` now: scrolled into view, in a window that shows. A
+/** Whether `at` is scrolled into view, in a window that isn't minimized or behind another tab. A
  * conversation keeps every card it drew, and each one follows its deck. */
 function useInSight(at: RefObject<HTMLElement | null>) {
   const [onScreen, setOnScreen] = useState(typeof IntersectionObserver === "undefined");
@@ -44,7 +45,7 @@ function useInSight(at: RefObject<HTMLElement | null>) {
     watch.observe(at.current);
     return () => watch.disconnect();
   }, [at]);
-  return useWindowInSight() && onScreen;
+  return onScreen;
 }
 
 /** Live card body rendered inside Matter, following deck changes and drawing the target slide. */
@@ -95,12 +96,13 @@ function LiveDeckCardBody({
   openSlide: (deck: string, slide?: string) => void;
 }) {
   const load = useCall(Decks.preview, { latest: true });
-  const [drawn, setDrawn] = useState<{ stamp: string; preview: SlidePreview } | null>(null);
+  const [drawn, setDrawn] = useState<{ stamp: string; preview?: SlidePreview | undefined }>();
   const preview = drawn?.preview;
   const card = useRef<HTMLDivElement>(null);
   const stamp = `${deck.id}:${deck.updatedAt ?? deck.at}:${deck.slideCount ?? ""}:${deck.versions.length}`;
   // Out of sight it keeps the picture it has, and asks for its slide as it is once seen again.
-  const asks = useInSight(card) && drawn?.stamp !== stamp;
+  const stale = drawn ? drawn.stamp !== stamp : deck.slideCount !== 0;
+  const asks = useInSight(card) && stale;
 
   useEffect(() => {
     if (!asks) return;
@@ -113,9 +115,9 @@ function LiveDeckCardBody({
       });
       if (!active) return;
       if (ran.ok) setDrawn({ stamp, preview: ran.value });
-      // A slide that's gone, or a bug, waits for the deck to change.
-      else if (ran.problem?.code !== "SLIDE_NOT_FOUND" && ran.problem?.code !== "UNEXPECTED")
-        again = setTimeout(ask, ASK_AGAIN_MS);
+      else if (ran.problem?.code === "SLIDE_NOT_FOUND")
+        setDrawn((last) => ({ stamp, preview: last?.preview }));
+      else if (ran.problem && PASSES.has(ran.problem.code)) again = setTimeout(ask, ASK_AGAIN_MS);
     };
     void ask();
     return () => {
@@ -129,7 +131,7 @@ function LiveDeckCardBody({
     preview?.slideNumber !== undefined && count !== undefined
       ? `Slide ${preview.slideNumber} of ${count}`
       : countLabel(count);
-  const waiting = count === 0 ? "No slides yet." : load.problem?.message;
+  const none = count === 0 ? "No slides yet." : drawn && "That slide isn't in the deck.";
 
   return (
     <div className="slides-card" ref={card}>
@@ -153,8 +155,8 @@ function LiveDeckCardBody({
           />
         </button>
       ) : (
-        <p className="slides-card-empty" data-drawing={waiting ? undefined : ""}>
-          {waiting ?? "Drawing slide…"}
+        <p className="slides-card-empty" data-drawing={none ? undefined : ""}>
+          {none ?? "Drawing slide…"}
         </p>
       )}
     </div>

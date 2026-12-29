@@ -3,7 +3,7 @@
 ## Unreleased
 
 - A phone held sideways, or any short window, gives the slide all the height: the slides are a narrow rail beside it, the deck's row is one line with the zoom and the speaker notes, and notes, comments and versions open beside the slide. The slide is always fitted whole, however little room it has, and so is a slide show's and the presenter view's.
-- A conversation with many slide cards stays quick while an agent edits: a card draws its slide again only while you can see it and only when its slide changed, and one that couldn't be drawn tries again instead of staying on "Drawing slide…".
+- A conversation with many slide cards stays quick while an agent edits: a card draws its slide again only while it is scrolled into view and only when its slide changed, and one that couldn't be drawn tries again instead of staying on "Drawing slide…".
 
 ## 0.1.0
 

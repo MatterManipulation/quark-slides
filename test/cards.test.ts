@@ -217,6 +217,7 @@ it("a card whose preview was refused asks again until its slide is drawn", async
   });
   await card.see(true);
   expect(card.container.querySelector("img")).toBeNull();
+  expect(card.container.textContent).toContain("Drawing slide…");
 
   card.port.on(Decks.preview, card.answers);
   await act(async () => void vi.advanceTimersByTime(2000));

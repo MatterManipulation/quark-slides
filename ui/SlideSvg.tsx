@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useState } from "react";
 import type { SlidePreview } from "../src/model.js";
 import { inlinePictures, type PictureSource } from "./deck-files.js";
 
+const NO_PICTURES: SlidePreview["pictures"] = [];
 const fontCache = new Map<string, Promise<string>>();
 
 const base64 = (bytes: Uint8Array) => {
@@ -40,11 +41,12 @@ export function SlideSvg({
   alt: string;
 }) {
   const [src, setSrc] = useState<string | null>(null);
-  // The SVG names its faces by id and its pictures by their bytes' hash (`src/look.ts`): the same
-  // SVG is the same picture, though every answer lists both anew.
-  const parts = useEffectEvent((svg: string) =>
+  // The SVG names its faces, so the same SVG is the same picture, though every answer lists them
+  // anew. One with pictures kept as files is built at each answer: one that didn't load may now.
+  const files = preview.pictures.length > 0 ? preview.pictures : NO_PICTURES;
+  const parts = useEffectEvent((svg: string, pictures: SlidePreview["pictures"]) =>
     Promise.all([
-      inlinePictures(client, svg, preview.pictures),
+      inlinePictures(client, svg, pictures),
       Promise.all(preview.fonts.map(({ family, file }) => loadFontRule(family, file))),
     ]),
   );
@@ -56,7 +58,7 @@ export function SlideSvg({
     }
     let cancelled = false;
     let url: string | null = null;
-    void parts(preview.svg).then(([rawSvg, rules]) => {
+    void parts(preview.svg, files).then(([rawSvg, rules]) => {
       if (cancelled) return;
       const style = rules.some(Boolean) ? `<style>${rules.join("")}</style>` : "";
       const full = style ? rawSvg.replace(/^(<svg[^>]*>)/, `$1${style}`) : rawSvg;
@@ -67,7 +69,7 @@ export function SlideSvg({
       cancelled = true;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [preview.svg]);
+  }, [preview.svg, files]);
 
   if (!src) return null;
   return (
