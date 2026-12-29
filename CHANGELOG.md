@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A phone held sideways, or any short window, gives the slide all the height: the slides are a narrow rail beside it, the deck's row is one line with the zoom and the speaker notes, and notes, comments and versions open beside the slide. The slide is always fitted whole, however little room it has, and so is a slide show's and the presenter view's.
+- In a long session, a deck no longer goes back to “Opening…” now and then as you work: your place in the text, what you selected, the slide you're on and your Undo stay.
 
 ## 0.1.0
 

@@ -18,7 +18,6 @@ export class OpenDeck {
   readonly replica: DeckReplica;
   readonly deck: string;
   readonly on: string;
-  readonly epoch: string;
   readonly bytes: Uint8Array;
   #send: Send;
   #offAnswers: () => void;
@@ -33,7 +32,6 @@ export class OpenDeck {
   }) {
     this.deck = input.deck;
     this.on = input.on;
-    this.epoch = input.epoch;
     this.bytes = input.bytes;
     this.#send = input.send;
     const read = readPptx(input.bytes);
@@ -78,9 +76,17 @@ export class OpenDeck {
     return this.editor.load(this.bytes.slice(), { startSlide: start });
   }
 
-  /** The backend's deck now; false when it can't be followed from here (another epoch). */
-  follow(live: DeckLive): boolean {
-    return this.replica.follow(live.epoch, live.revision, live.changes);
+  /** The store of the backend's this follows. */
+  get epoch() {
+    return this.replica.epoch;
+  }
+
+  /** The backend's deck now, another epoch's from the `bytes` its store opened; false when it
+   * can't be followed from here. */
+  follow(live: DeckLive, bytes?: Uint8Array): boolean {
+    const read = bytes && readPptx(bytes);
+    if (read && !read.ok) return false;
+    return this.replica.follow(live.epoch, live.revision, live.changes, read?.pkg);
   }
 
   destroy() {

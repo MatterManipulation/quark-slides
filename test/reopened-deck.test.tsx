@@ -1,0 +1,305 @@
+// @vitest-environment jsdom
+// A deck open in a window while the backend opens its store again (a new epoch, after a long
+// run's changes): the person keeps their place, and every edit lands once.
+
+import { testClient, testFailure, testPeers, testWindowPort } from "@matter/testing";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { openStore } from "../engine/core/src/automation/commands/open-store.ts";
+import { packageForSave } from "../engine/core/src/automation/commands/save-repair.ts";
+import { createStoreAutomationHost } from "../engine/core/src/automation/server-host.ts";
+import {
+  canonicalFingerprint,
+  type PptxPackage,
+  presentationInfo,
+  readPptx,
+  type StoreChange,
+  writePptx,
+} from "../engine/core/src/store/index.ts";
+import { buildPptx, para, run, shape } from "../engine/fixtures/builder.ts";
+import type { Change } from "../src/model.js";
+import { type ThingEdit, thingOps } from "../src/person-edits.js";
+import { Decks } from "../src/service.js";
+import type { OpenDeck } from "../ui/open-deck.js";
+import { outbox } from "../ui/outbox.js";
+import { type DeckOpening, useOpenDeck } from "../ui/use-deck.js";
+import { views } from "../ui/views.js";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+vi.mock("../ui/fonts.js", () => ({ carriedFaces: async () => [], harfBuzz: async () => {} }));
+
+beforeEach(() => outbox.reset());
+afterEach(() => {
+  outbox.reset();
+  vi.unstubAllGlobals();
+});
+
+const IN = 914_400;
+/** Two slides, each a title (id 2) and a body (id 3). */
+const twoSlides = () =>
+  buildPptx({
+    slides: ["One", "Two"].map((name) => ({
+      layout: "blank" as const,
+      shapes: [2, 3]
+        .map((id) =>
+          shape({
+            id,
+            name: `${name} ${id}`,
+            x: IN,
+            y: id * IN,
+            cx: 4 * IN,
+            cy: IN,
+            text: para(run(`${name} ${id === 2 ? "title" : "body"}`)),
+          }),
+        )
+        .join(""),
+    })),
+  });
+
+const pkgOf = (bytes: Uint8Array) => {
+  const read = readPptx(bytes);
+  if (!read.ok) throw new Error("reads");
+  return read.pkg;
+};
+
+/** The deck's computer: one store and its feed, which opens again from what it saved. */
+function backendOver(first: Uint8Array) {
+  const port = testWindowPort();
+  const files = new Map<string, Uint8Array>();
+  const applied = new Map<string, number>();
+  let run = 0;
+  let store = openStore(pkgOf(first));
+  let changes: Change[] = [];
+  let stop = () => {};
+  /** Holds the next edit's answer once it ran, then loses it. */
+  let losing: Promise<void> | undefined;
+  let garbled = false;
+  const tell = () =>
+    port.set(
+      Decks.deck,
+      { epoch: `e${run}`, revision: store.revision, changes: [...changes] },
+      { deck: "d1" },
+    );
+  const opens = (bytes: Uint8Array) => {
+    stop();
+    run += 1;
+    files.set(`/opened-e${run}.pptx`, bytes);
+    store = openStore(pkgOf(bytes));
+    changes = [];
+    stop = store.subscribe((change: StoreChange) => {
+      changes.push({ revision: change.toRevision, ops: [...(change.ops ?? [])] as never });
+    });
+    tell();
+  };
+  opens(first);
+  port.on(Decks.source, () => ({ epoch: `e${run}`, path: `/opened-e${run}.pptx` }));
+  port.on(Decks.edit, async ({ changeId, edits }) => {
+    if (!applied.has(changeId)) {
+      const made = thingOps(store.package, edits as readonly ThingEdit[]);
+      if ("unkept" in made)
+        throw testFailure({ code: "EDIT_UNKEPT", message: "Someone else changed that since." });
+      if (made.ops.length) store.transact(made.ops, { label: "person", recordsHistory: false });
+      applied.set(changeId, store.revision);
+      tell();
+    }
+    if (losing) {
+      const lost = losing;
+      losing = undefined;
+      await lost;
+      const message = "It may have run.";
+      throw testFailure({ code: "UNEXPECTED", message, detail: { mayHaveRun: true } });
+    }
+    return { revision: store.revision };
+  });
+  vi.stubGlobal("fetch", async (url: string) => {
+    const bytes = garbled ? new Uint8Array(9) : files.get(new URL(url).pathname);
+    garbled = false;
+    return bytes ? new Response(bytes.slice()) : new Response(null, { status: 404 });
+  });
+  return {
+    port,
+    pkg: () => store.package,
+    reopens: () => opens(writePptx(packageForSave(store.package))),
+    /** The answer is lost when the function this gives is called. */
+    loseNextAnswer() {
+      let lose = () => {};
+      losing = new Promise((resolve) => {
+        lose = resolve;
+      });
+      return lose;
+    },
+    garbleNextFile: () => {
+      garbled = true;
+    },
+    agentWrites(slide: number, id: string, text: string) {
+      const key = { id: presentationInfo(store.package).slides[slide]?.sldId ?? "" };
+      const done = createStoreAutomationHost(store, { label: "agent" }).execute({
+        operations: [
+          { op: "getSlide", key },
+          { op: "getShape", container: { result: 0 }, key: { id } },
+          { op: "setText", shape: { result: 1 }, text },
+        ],
+      });
+      if (!done.ok) throw new Error("the agent's edit");
+      tell();
+    },
+  };
+}
+
+const settle = async () => {
+  for (let i = 0; i < 12; i++)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+};
+
+/** A window on the deck, the caret after "Two" in the second slide's body. */
+async function windowOn(backend: ReturnType<typeof backendOver>) {
+  const kinds: DeckOpening["kind"][] = [];
+  let now: DeckOpening = { kind: "opening" };
+  const client = testClient({ fileUrl: (path) => `http://deck${path}` });
+  const Shown = () => {
+    now = useOpenDeck(client, "d1", 0);
+    if (kinds.at(-1) !== now.kind) kinds.push(now.kind);
+    return null;
+  };
+  const root = createRoot(document.createElement("div"));
+  const peers = testPeers([{ name: "Here", port: backend.port }], { views });
+  await act(async () => root.render(peers.window(<Shown />).element));
+  await settle();
+  const open = (): OpenDeck => {
+    if (now.kind !== "ready") throw new Error(`the deck is ${now.kind}`);
+    return now.open;
+  };
+  const { editor } = open();
+  editor.goToSlide(1);
+  const nodeId = editor.snapshot().shapes?.[0]?.nodeId ?? "";
+  const at = { paragraph: 0, offset: 3 };
+  editor.setSelection({ kind: "text", nodeId, anchor: at, focus: at });
+  return {
+    kinds,
+    open,
+    types: (text: string) =>
+      act(async () => {
+        for (const char of text)
+          expect(open().editor.input("text", char)).toMatchObject({ ok: true });
+      }),
+    leaves: () => act(async () => root.unmount()),
+  };
+}
+
+/** What a slide's thing says. */
+const said = (pkg: PptxPackage, slide: number, id: string) => {
+  const host = createStoreAutomationHost(openStore(pkg));
+  const done = host.execute({
+    operations: [
+      { op: "getSlide", key: { id: presentationInfo(pkg).slides[slide]?.sldId ?? "" } },
+      { op: "getShape", container: { result: 0 }, key: { id } },
+      { op: "readText", shape: { result: 1 } },
+    ],
+  });
+  const text = done.results[2];
+  return text?.status === "ok" && text.value.kind === "text" ? text.value.text : undefined;
+};
+
+/** Every part as written, whatever its node ids. */
+const written = (pkg: PptxPackage) =>
+  Object.fromEntries(
+    [...pkg.parts].map(([name, part]) => [
+      name,
+      part.kind === "xml"
+        ? canonicalFingerprint(part.xml)
+        : Buffer.from(part.bytes).toString("hex"),
+    ]),
+  );
+
+it("keeps the caret, the slide and Undo when the deck opens again while the person types", async () => {
+  const backend = backendOver(twoSlides());
+  const window = await windowOn(backend);
+  const { editor } = window.open();
+  await window.types(" more");
+  await settle();
+  const caret = editor.snapshot().selection;
+
+  // The person types on, and an agent writes, before the store's new bytes are here.
+  const arrive = backend.port.hold(Decks.source);
+  const send = backend.port.hold(Decks.edit);
+  await act(async () => backend.reopens());
+  await act(async () => backend.agentWrites(0, "2", "An agent's title"));
+  await window.types("!");
+  await act(async () => arrive());
+  await settle();
+  const at = { paragraph: 0, offset: 9 };
+  expect(window.kinds).toEqual(["opening", "ready"]);
+  expect(window.open().editor).toBe(editor);
+  expect(editor.snapshot()).toMatchObject({
+    currentSlide: 1,
+    selection: { ...caret, anchor: at, focus: at },
+  });
+  expect(said(window.open().replica.shown, 0, "2")).toBe("An agent's title");
+
+  await act(async () => send());
+  await settle();
+  expect(said(backend.pkg(), 1, "3")).toBe("Two more! body");
+  expect(written(window.open().replica.shown)).toEqual(written(backend.pkg()));
+
+  // Undo takes back what was typed on either side of the opening, and nothing of the agent's.
+  await act(async () => {
+    while (window.open().replica.canUndo())
+      expect(editor.exec({ type: "undo" })).toMatchObject({ ok: true });
+  });
+  await settle();
+  expect(outbox.lane("Here", "d1").refused).toBeUndefined();
+  expect([said(backend.pkg(), 1, "3"), said(backend.pkg(), 0, "2")]).toEqual([
+    "Two body",
+    "An agent's title",
+  ]);
+  await window.leaves();
+});
+
+it("lands an edit once when the deck opens again before its answer comes, and the answer is lost", async () => {
+  const backend = backendOver(twoSlides());
+  const window = await windowOn(backend);
+  const { editor } = window.open();
+  const nodeId = editor.snapshot().shapes?.[0]?.nodeId ?? "";
+  const lose = backend.loseNextAnswer();
+  await act(async () => {
+    editor.setSelection({ kind: "shapes", nodeIds: [nodeId] });
+    expect(editor.exec({ type: "duplicate" })).toMatchObject({ ok: true });
+  });
+  await settle();
+  const { selection } = editor.snapshot();
+  await act(async () => backend.reopens());
+  await settle();
+  expect(window.open().epoch).toBe("e2");
+  expect(outbox.pending("Here", "d1")).toHaveLength(1);
+  expect(editor.snapshot()).toMatchObject({ currentSlide: 1, selection });
+  await act(async () => lose());
+  await settle();
+
+  expect(backend.port.callsOf(Decks.edit)).toHaveLength(2);
+  expect(outbox.pending("Here", "d1")).toEqual([]);
+  expect(editor.snapshot().shapes).toHaveLength(3);
+  expect(window.open().editor).toBe(editor);
+  expect(written(window.open().replica.shown)).toEqual(written(backend.pkg()));
+  await window.leaves();
+});
+
+it("opens the deck anew when it can't go on from the new bytes, with what was typed", async () => {
+  const backend = backendOver(twoSlides());
+  const window = await windowOn(backend);
+  const { editor } = window.open();
+  const send = backend.port.hold(Decks.edit);
+  await window.types("!");
+  backend.garbleNextFile();
+  await act(async () => backend.reopens());
+  await settle();
+  expect(window.kinds).toEqual(["opening", "ready", "opening", "ready"]);
+  expect(window.open().editor).not.toBe(editor);
+  expect(said(window.open().replica.shown, 1, "3")).toBe("Two! body");
+  await act(async () => send());
+  await settle();
+  expect(said(backend.pkg(), 1, "3")).toBe("Two! body");
+  await window.leaves();
+});

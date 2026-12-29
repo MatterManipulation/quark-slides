@@ -100,7 +100,7 @@ export class DeckReplica implements EditorCollaborationSession {
   readonly sessionId: string;
   readonly identity = { actorId: "person", name: "You", role: "human" as const };
   readonly attached_: { port: CollaborationDocumentPort | null } = { port: null };
-  readonly confirmed: PptxDocumentStore;
+  confirmed: PptxDocumentStore;
   #epoch: string;
   #revision: number;
   #outlet: Outlet;
@@ -318,11 +318,11 @@ export class DeckReplica implements EditorCollaborationSession {
     this.#apply(port, made.ops);
   }
 
-  #apply(port: CollaborationDocumentPort, ops: readonly PptxOp[]) {
-    if (ops.length === 0) return;
+  #apply(port: CollaborationDocumentPort, ops: readonly PptxOp[]): boolean {
+    if (ops.length === 0) return true;
     this.#writing += 1;
     try {
-      port.applyRemote(ops, "follow");
+      return port.applyRemote(ops, "follow").ok;
     } finally {
       this.#writing -= 1;
     }
@@ -331,15 +331,22 @@ export class DeckReplica implements EditorCollaborationSession {
   // ---- Following the backend -------------------------------------------------------------------
 
   /** The backend's commits since the last one taken, in order; the editor's store takes the
-   * parts they touched again. False when they don't follow on (another epoch, a gap, a refusal):
-   * the deck opens again from its source. */
-  follow(epoch: string, revision: number, changes: readonly Change[]): boolean {
-    if (epoch !== this.#epoch) return false;
-    if (revision <= this.#revision) return true;
-    const fresh = changes.filter((change) => change.revision > this.#revision);
-    const first = fresh[0];
-    if (!first || first.revision !== this.#revision + 1) return false;
+   * parts they touched again. Another epoch (the backend's store opened again) is followed from
+   * the package it opened, `base`: every part is taken again, and Undo stays, as it names the
+   * file's ids. False when they don't follow on (another epoch without its `base`, a gap, a
+   * refusal): the deck opens again from its source. */
+  follow(epoch: string, revision: number, changes: readonly Change[], base?: PptxPackage): boolean {
     const parts = new Set<string>();
+    if (base) {
+      for (const pkg of [base, this.shown]) for (const part of pkg.parts.keys()) parts.add(part);
+      this.confirmed = openStore(base);
+      this.#epoch = epoch;
+      this.#revision = 0;
+    }
+    if (epoch !== this.#epoch) return false;
+    if (revision <= this.#revision && !base) return true;
+    const fresh = changes.filter((change) => change.revision > this.#revision);
+    if (revision > this.#revision && fresh[0]?.revision !== this.#revision + 1) return false;
     for (const change of fresh) {
       const done = this.confirmed.transact(change.ops, { origin: "remote" });
       if (!done.ok) return false;
@@ -348,17 +355,17 @@ export class DeckReplica implements EditorCollaborationSession {
     }
     // Before the editor is attached, its store is the bytes it opens: these parts are taken
     // again once it is.
-    if (this.attached_.port) this.rebase([...parts]);
-    else for (const part of parts) this.#dirty.add(part);
+    if (!this.attached_.port) for (const part of parts) this.#dirty.add(part);
+    else if (!this.rebase([...parts]) && base) return false;
     this.#notify();
     return true;
   }
 
   /** Takes `parts`, and every part the person changed since, again from `confirmed` with the
-   * edits on their way applied, in the editor's store. */
-  rebase(parts: readonly string[]) {
+   * edits on their way applied, in the editor's store. False when it can't take them. */
+  rebase(parts: readonly string[]): boolean {
     const port = this.attached_.port;
-    if (!port) return;
+    if (!port) return false;
     this.beforeRebase?.();
     const pending = this.#outlet
       .pending()
@@ -376,8 +383,7 @@ export class DeckReplica implements EditorCollaborationSession {
     const shown = port.package();
     const target = mixed(shown, scratch.package, wanted);
     const diff = diffPackages(shown, target);
-    if (!diff.ok) return;
-    this.#apply(port, diff.ops);
+    return diff.ok && this.#apply(port, diff.ops);
   }
 
   /** The slide ids in order, as the backend holds them. */
