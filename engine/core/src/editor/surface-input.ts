@@ -18,7 +18,6 @@ import type {
   HistoryGroup,
 } from '../contracts/index.ts';
 import type { TextInputKind } from './text-input.ts';
-import { bindEditorClipboard } from './editor-clipboard.ts';
 import {
   applyComposition,
   contextChange,
@@ -622,14 +621,11 @@ export function bindSurfaceInput(
     [root, 'contextmenu', onContextMenu],
   ];
   for (const [target, type, listener] of listeners) target.addEventListener(type, listener);
-  // Copy and paste with the focus elsewhere in the editor (the slide list, the toolbar).
-  const unbindOutside = bindEditorClipboard(root, host);
   sync();
   return {
     sync,
     endComposition: interrupt,
     destroy: () => {
-      unbindOutside();
       for (const [target, type, listener] of listeners) target.removeEventListener(type, listener);
     },
   };
