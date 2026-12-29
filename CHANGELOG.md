@@ -18,6 +18,7 @@
 - Dragging and typing in a long deck are smoother on screens of ordinary density.
 - Speaker notes can be written in any deck: one that never had notes, as many made by other programs, took none, and words typed on a slide just before them weren't saved either. Notes a damaged slide can't hold say so, and the rest is saved.
 - An agent's save that answers many comments is quick in a large library too: the library is written once for all of them. Deleting a deck no longer sends every deck and comment again to each open window.
+- Typing goes on in every deck while an agent exports a deck's slides as pictures; it could wait more than a second. Deleting the deck meanwhile no longer spoils the pictures.
 
 ## 0.1.0
 
