@@ -17,7 +17,9 @@ import {
   presentationInfo,
   readPptx,
   relationshipsOf,
+  relsPartName,
   relTarget,
+  serializeXmlPart,
 } from "../engine/core/src/store/index.ts";
 import { packageIntegrity } from "../engine/fixtures/package-integrity.ts";
 import type { PersonEdit } from "../src/model.js";
@@ -622,7 +624,15 @@ it.effect(
         expect(editor.exec({ type: "duplicate" }).ok).toBe(true);
         const pkg = yield* saved;
         const ids = frames(pkg).map(({ el }) => idIn(el));
-        expect(new Set(ids.map((id) => relTarget(pkg, partName, id))).size).toBe(ids.length);
+        const parts = ids.map((id) => relTarget(pkg, partName, id) ?? "");
+        expect(new Set(parts).size).toBe(ids.length);
+        // The copy's workbook is where the first one's is, as the file says it.
+        const addresses = parts.flatMap((name) => {
+          const rels = pkg.parts.get(relsPartName(name));
+          const text = rels?.kind === "xml" ? serializeXmlPart(rels.xml) : "";
+          return /Target="([^"]*)" TargetMode="External"/.exec(text)?.[1] ?? [];
+        });
+        if (index === 0) expect(addresses).toEqual(ids.map(() => "file:///C:/Books/Sales.xlsx"));
         expect(new Set(ids.map((id) => hangingOn(pkg, partName, id).join())).size).toBeLessThan(
           ids.length,
         );
@@ -654,6 +664,90 @@ it.effect(
         .pipe(Effect.flip);
       expect(refused).toMatchObject({ code: "EDIT_UNKEPT", why: "taken" });
       editor.destroy();
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "an edit that carries what a deck can't hold is refused, and what it names is never a part of the deck's own",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const path = engineDeck("chart-data");
+      const { id: deck } = yield* quark.call(Decks.importFile, { path });
+      const before = yield* shown(quark, deck);
+      const [{ sldId = "", partName = "" } = {}] = presentationInfo(before).slides;
+      const [chart] = thingsOf(before, partName).filter((each) => each.el.local === "graphicFrame");
+      const to = partNow(before, { slide: sldId, thing: chart?.id ?? "", aspect: "whole" });
+      const kind = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+      const held = {
+        base64: Buffer.from("<a/>").toString("base64"),
+        contentType: "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
+        type: `${kind}/chart`,
+        part: "/ppt/charts/chart1.xml",
+      };
+      const bare = { base64: "", contentType: "" };
+      let sent = 0;
+      const send = (carried: object) => {
+        sent += 1;
+        const thing = String(900 + sent);
+        const text = JSON.stringify(to)
+          .replaceAll(`"${idIn(chart?.el)}"`, '"rId900"')
+          .replace(`"value":"${chart?.id}"`, `"value":"${thing}"`);
+        return quark.call(Decks.edit, {
+          deck,
+          changeId: `c${sent}`,
+          edits: [
+            {
+              kind: "thing",
+              slide: sldId,
+              thing,
+              aspect: "whole",
+              at: 0,
+              to: JSON.parse(text),
+              media: { rId900: carried as typeof held },
+            },
+          ],
+        });
+      };
+      const deep = (levels: number): object =>
+        levels === 0
+          ? held
+          : { ...held, relationships: [{ ...(deep(levels - 1) as typeof held), id: "rId1" }] };
+      for (const carried of [
+        { ...held, contentType: "a\u0001b" },
+        { ...held, relationships: [{ ...bare, id: "rId1", type: `${kind}/x`, target: "" }] },
+        {
+          ...held,
+          relationships: [{ ...bare, id: "rId1", type: `${kind}/x`, target: "javascript:a()" }],
+        },
+        { ...bare, type: `${kind}/hyperlink`, target: "java\tscript:a()" },
+        { ...bare, type: `${kind}/chart`, part: "/ppt/charts/chart99.xml" },
+        { ...bare, type: `${kind}/slideLayout`, part: "/ppt/slideLayouts/slideLayout99.xml" },
+        { ...bare, type: `${kind}/slide`, part: "/ppt/presentation.xml" },
+        deep(300),
+      ])
+        expect(yield* send(carried).pipe(Effect.flip)).toMatchObject({
+          code: "EDIT_UNKEPT",
+          why: "taken",
+        });
+      expect([...(yield* shown(quark, deck)).parts.keys()]).toEqual([...before.parts.keys()]);
+
+      const layout = [...before.parts.keys()].find((name) => /slideLayout\d+\.xml$/.test(name));
+      yield* send({
+        ...held,
+        part: "/ppt/vbaProject.bin",
+        relationships: [{ ...bare, id: "rId1", type: `${kind}/slideLayout`, part: layout }],
+      });
+      yield* send({ ...held, part: "/ppt/charts/_rels/chart1.xml.rels" });
+      const after = yield* shown(quark, deck);
+      const added = [...after.parts.keys()].filter((name) => !before.parts.has(name));
+      expect(added.sort()).toEqual([
+        "/ppt/embeddings/_rels/part1.bin.rels",
+        "/ppt/embeddings/part1.bin",
+        "/ppt/embeddings/part2.bin",
+      ]);
+      expect(relationshipsOf(after, "/ppt/embeddings/part1.bin")[0]?.target).toBe(layout);
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );
