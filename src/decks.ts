@@ -206,9 +206,15 @@ export interface Open {
   readonly decks: Ref.Ref<ReadonlyMap<string, Live>>;
   readonly feeds: Ref.Ref<ReadonlyMap<string, SubscriptionRef.SubscriptionRef<DeckLive>>>;
   readonly applied: Ref.Ref<ReadonlyMap<string, readonly AppliedChange[]>>;
-  /** Each deck's slides the person deleted this run, by slide id, each as a deck of it alone,
-   * for Undo to bring back whole: a deck and its duplicate share slide ids. */
-  readonly trashes: Map<string, Map<string, PptxPackage>>;
+  /** Each deck's slides the person deleted this run, by slide id, for Undo to bring back whole:
+   * a deck and its duplicate share slide ids. */
+  readonly trashes: Map<string, Map<string, Deleted>>;
+}
+
+/** A slide deleted: its deck with it alone, and the other slides it links to. */
+export interface Deleted {
+  readonly deck: PptxPackage;
+  readonly links: readonly { readonly sldId: string; readonly partName: string }[];
 }
 
 export const makeOpen = Effect.gen(function* () {

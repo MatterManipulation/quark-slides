@@ -71,6 +71,12 @@ export interface SlideImport {
   /** The slide index the new slides follow; -1 puts them first. */
   readonly after: number;
   readonly formatting: ImportFormatting;
+  /**
+   * The slides come back to the deck they were deleted from, as they were: each on its own
+   * layout, untouched, and with its creation id, while the deck has the layout and no other
+   * slide the id. A link to a slide keeps to the part it names here (source part to this one).
+   */
+  readonly back?: { readonly links: ReadonlyMap<string, string> };
 }
 
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
@@ -200,7 +206,9 @@ class Importer {
     /** For the destination theme: imported source slide → its destination layout. */
     readonly layouts: ReadonlyMap<string, string> | null,
     /** For the source formatting: the source layouts the imported slides use. */
-    readonly keepLayouts: ReadonlySet<string>
+    readonly keepLayouts: ReadonlySet<string>,
+    /** Source slides that are not imported → the slides here that a link to them names. */
+    readonly links: ReadonlyMap<string, string> = new Map()
   ) {
     for (const name of batch.pkg.parts.keys()) this.#taken.add(partNameKey(name));
     for (const key of batch.reservedPartNames) this.#taken.add(key);
@@ -347,6 +355,8 @@ class Importer {
 
   /** Where a relationship of a copied part points now, or null to drop it. */
   #decide(from: string, role: Role, type: string, target: string | undefined): string | null {
+    const linked = type === REL.slide && target ? this.links.get(target) : undefined;
+    if (linked) return linked;
     // A relationships part is never a relationship target (ECMA-376 Part 2, 6.5.2.1).
     if (!target || RELS_PART.test(target) || !this.source.parts.has(target)) return null;
     if (REFUSED.has(type))
@@ -764,14 +774,15 @@ export function importSlides(batch: OpBatch, request: SlideImport): string[] {
   const destLayouts = keep ? [] : deckLayouts(batch.pkg);
   for (const ref of refs) {
     if (ref.layoutPart) keepLayouts.add(ref.layoutPart);
+    const own = request.back && destLayouts.find((l) => l.part === ref.layoutPart)?.part;
     layouts?.set(
       ref.partName,
-      destinationLayout(source, sourceLayouts, batch.pkg, destLayouts, ref.layoutPart)
+      own ?? destinationLayout(source, sourceLayouts, batch.pkg, destLayouts, ref.layoutPart)
     );
   }
   if (keep && refs.some((r) => !r.layoutPart || roleOf(source, r.layoutPart) !== 'layout'))
     throw new CommandRefusal('errors.malformed', 'import layout');
-  const importer = new Importer(batch, source, layouts, keepLayouts);
+  const importer = new Importer(batch, source, layouts, keepLayouts, request.back?.links);
   for (const ref of refs) importer.addSlide(ref.partName);
   const copies = importer.slides;
   importer.run();
@@ -787,7 +798,9 @@ export function importSlides(batch: OpBatch, request: SlideImport): string[] {
     info.slides.map((s) => s.partName)
   );
   const fresh: PptxOp[] = [];
-  for (const name of names) freshCreationIdAmong(batch, name, used, fresh);
+  for (const name of names)
+    if (!request.back || [...creationIdsOf(batch, [name])].some((id) => used.has(id)))
+      freshCreationIdAmong(batch, name, used, fresh);
   batch.pushAll(fresh);
   const ids = registerImported(batch, names, request.after);
   const firstSlide = info.slides[0]?.sldId;
@@ -800,6 +813,7 @@ export function importSlides(batch: OpBatch, request: SlideImport): string[] {
     }
   if (layouts)
     refs.forEach((ref, i) => {
+      if (request.back && layouts.get(ref.partName) === ref.layoutPart) return;
       const at = request.after + 1 + i;
       freezePlaceholders(batch, found(copies, ref.partName), source, request.slides[i] ?? -1);
       applyLayout(batch, at, found(layouts, ref.partName));

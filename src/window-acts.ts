@@ -12,11 +12,16 @@ import { deleteSlidesAt } from "../engine/core/src/automation/commands/slide-com
 import { importSlides } from "../engine/core/src/automation/commands/slide-import.ts";
 import { normalizePresentation } from "../engine/core/src/automation/commands/slide-sections.ts";
 import type { AutomationHost } from "../engine/core/src/automation/index.ts";
-import { type PptxPackage, presentationInfo } from "../engine/core/src/store/index.ts";
+import {
+  type PptxPackage,
+  presentationInfo,
+  relationshipsOf,
+} from "../engine/core/src/store/index.ts";
 import { savedPictureParts } from "../engine/core/src/store/package/saved-pictures.ts";
 import {
   commit,
   commitOnce,
+  type Deleted,
   find,
   keepVersion,
   type Live,
@@ -40,17 +45,23 @@ type Why = typeof UnkeptWhy.Type;
 const slideIds = (live: Live) =>
   presentationInfo(live.store.package).slides.map((slide) => slide.sldId);
 
-/** The deck with the slide `id` alone, sharing its parts with `pkg`, for Undo to bring back. */
-const withOnly = (pkg: PptxPackage, id: string): PptxPackage => {
+/** The deleted slide `id` as `pkg` has it, for Undo to bring back as it is. */
+const deleted = (pkg: PptxPackage, id: string): Deleted => {
   const batch = new OpBatch(pkg);
   normalizePresentation(batch);
-  const others = presentationInfo(batch.pkg).slides.flatMap(({ sldId }, at) =>
-    sldId === id ? [] : [at],
-  );
+  const { slides } = presentationInfo(batch.pkg);
+  const others = slides.flatMap(({ sldId }, at) => (sldId === id ? [] : [at]));
   if (others.length > 0) deleteSlidesAt(batch, others.reverse());
-  // As a save writes it: no emptied comment list, which can't be brought back, and no picture
-  // replaced since. An edited package reads through the deck's own: a map apart lets it go.
-  return { parts: new Map(savedPictureParts(packageForSave(batch.pkg))) };
+  // The parts that leaves, each as it is here: deleting the others drops the links to them.
+  // A map of its own, as an edited package reads through the whole deck's.
+  const parts = new Map([...pkg.parts].filter(([name]) => batch.pkg.parts.has(name)));
+  const linked = relationshipsOf(pkg, slides.find(({ sldId }) => sldId === id)?.partName ?? "");
+  return {
+    // As a save writes it: no emptied comment list, which can't be brought back, and no
+    // picture replaced since.
+    deck: { parts: new Map(savedPictureParts(packageForSave({ parts }))) },
+    links: slides.filter(({ partName }) => linked.some(({ target }) => target === partName)),
+  };
 };
 
 /** Runs one op on the slide `id`, which the deck takes: a refusal is a bug, and fails the
@@ -90,7 +101,7 @@ const isSlideId = (id: string) => /^\d+$/.test(id) && Number(id) >= 256 && Numbe
 
 /** Applies the person's edits in order on the deck's store, inside `commit`: the first that
  * can't keep refuses the rest, the earlier ones staying. */
-const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string, PptxPackage>) => {
+const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string, Deleted>) => {
   const run = (ops: Parameters<Live["store"]["transact"]>[0]) => {
     if (ops.length === 0) return;
     const done = live.store.transact(ops, { label: "person", recordsHistory: false });
@@ -145,7 +156,7 @@ const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string,
         if (at < 0) break;
         if (edit.expect !== undefined && slideMark(live.store.package, edit.slide) !== edit.expect)
           return "changed";
-        trash.set(edit.slide, withOnly(live.store.package, edit.slide));
+        trash.set(edit.slide, deleted(live.store.package, edit.slide));
         onSlide(live.host, edit.slide, { op: "deleteSlide" });
         break;
       }
@@ -168,11 +179,20 @@ const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string,
         if (!kept) return "lost";
         const batch = live.batch();
         normalizePresentation(batch);
+        const { slides } = presentationInfo(batch.pkg);
         importSlides(batch, {
-          source: kept,
+          source: kept.deck,
           slides: [0],
           after: Math.min(edit.at, ids.length) - 1,
           formatting: "useDestinationTheme",
+          back: {
+            links: new Map(
+              kept.links.flatMap(({ sldId, partName }) => {
+                const now = slides.find((slide) => slide.sldId === sldId);
+                return now ? [[partName, now.partName]] : [];
+              }),
+            ),
+          },
         });
         run(batch.ops);
         const made = slideIds(live).find((id) => !ids.includes(id));
@@ -190,7 +210,7 @@ export const makeWindowActs = (open: Open) =>
     const trashOf = (deck: string) => {
       const known = open.trashes.get(deck);
       if (known) return known;
-      const made = new Map<string, PptxPackage>();
+      const made = new Map<string, Deleted>();
       open.trashes.set(deck, made);
       return made;
     };
