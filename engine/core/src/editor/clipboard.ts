@@ -209,7 +209,7 @@ function descendant(el: Element, ns: string, local: string, depth = 0): Element 
 }
 
 /** The slide relationship that names the saved drawing of the diagram whose data is `part`. */
-function diagramDrawingId(pkg: PptxPackage, part: string): string | undefined {
+export function diagramDrawingId(pkg: PptxPackage, part: string): string | undefined {
   const root = treeOf(pkg, part)?.root;
   const ext = root && descendant(root, DSP, 'dataModelExt');
   return ext ? attr(ext, 'relId') : undefined;
@@ -496,7 +496,7 @@ export function sanitizeNode(v: unknown, depth: number, budget: { n: number }): 
   };
 }
 
-interface CarriedPart {
+export interface CarriedPart {
   readonly id: string;
   readonly type: string;
   readonly extension: string;
@@ -681,7 +681,7 @@ const sameBytes = (a: Uint8Array, b: Uint8Array): boolean =>
   a.length === b.length && a.every((x, i) => x === b[i]);
 
 /** The existing part with these bytes, or a new media part. */
-function partFor(batch: OpBatch, rel: CarriedPart): string {
+export function partFor(batch: OpBatch, rel: CarriedPart): string {
   const named = batch.pkg.parts.get(rel.part);
   if (named?.kind === 'binary' && sameBytes(named.bytes, rel.bytes)) return rel.part;
   for (const [name, part] of batch.pkg.parts)
@@ -704,7 +704,7 @@ function partFor(batch: OpBatch, rel: CarriedPart): string {
  * relationship of its saved drawing. A drawing that did not come along leaves the id empty, so
  * the diagram never shows the drawing of another diagram.
  */
-function withDrawingId(
+export function withDrawingId(
   name: string,
   bytes: Uint8Array,
   slideIds: ReadonlyMap<string, string>

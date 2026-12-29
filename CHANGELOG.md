@@ -27,6 +27,7 @@
 - Several slides deleted at once go together and come back together, with their links to each other, even when one links to another: the delete stopped half way before. If someone changed one of them meanwhile, none goes.
 - Undo brings back a slide with a threaded comment or an embedded control, which was lost before, and puts a section's first slide back in its own section.
 - A slide with a picture you just pasted or replaced can be deleted at once, and Undo of duplicating it works. Both could be refused as someone else's change.
+- A chart, SmartArt, an embedded file or a link you paste is saved whole, with a chart's workbook, and a duplicated chart is one of its own. Pasted ones were lost from the saved deck, though the window still showed them.
 
 ## 0.1.0
 
