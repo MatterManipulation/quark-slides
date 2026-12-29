@@ -14,7 +14,10 @@ import {
   ensureContentType,
   freePartName,
 } from "../engine/core/src/automation/commands/package-edits.ts";
-import { isStructureMarkSpec } from "../engine/core/src/automation/commands/table-edit-marks.ts";
+import {
+  partWithoutEditorMarks,
+  withoutStructureMarks,
+} from "../engine/core/src/automation/commands/table-edit-marks.ts";
 import { cNvPrOf, isShape, shapesIn } from "../engine/core/src/automation/targets.ts";
 import {
   attr,
@@ -77,8 +80,7 @@ export const specKey = (spec: NodeSpec | null | undefined): string =>
 
 /** Serializes `spec` with each `r:*` relationship attribute that resolves to binary media
  * replaced by its bytes, so pictures compare equal across relationship-id rewrites while any
- * change to the picture's bytes, crop, box or attributes still differs. The engine's mark of a
- * table whose rows or columns changed is left out: a store drops it as it opens. */
+ * change to the picture's bytes, crop, box or attributes still differs. */
 const specKeyWithMedia = (
   spec: NodeSpec | null | undefined,
   mediaOfId: (rId: string) => string | undefined,
@@ -98,9 +100,7 @@ const specKeyWithMedia = (
       };
     }),
     nsDecls: node.nsDecls ?? [],
-    children: (node.children ?? [])
-      .filter((child) => "text" in child || !isStructureMarkSpec(child))
-      .map((child) => ("text" in child ? child : normalize(child))),
+    children: (node.children ?? []).map((child) => ("text" in child ? child : normalize(child))),
   });
   return specKey(normalize(spec));
 };
@@ -250,6 +250,11 @@ const mediaOf = (pkg: PptxPackage, part: string, spec: NodeSpec): Record<string,
   return out;
 };
 
+/** An element as an edit carries it: without the engine's mark of a table whose rows, columns or
+ * merges changed. The mark is for rooms that mix edits of one table's cells; here a table goes
+ * whole, and each store that opens drops it. */
+const written = (el: Element): NodeSpec => withoutStructureMarks(specOf(el));
+
 /** The edits that take `before`'s things on `parts` to `after`'s: one per changed thing, its
  * text, its box, both, or the whole thing when anything else of it changed. Parts other than
  * slides aren't the person's edits of things, and give none. */
@@ -278,7 +283,7 @@ export function editsOf(
       const old = kept.has(id) ? had.get(id)?.el : undefined;
       if (old === el) continue;
       if (!old) {
-        const to = specOf(el);
+        const to = written(el);
         out.push({
           kind: "thing",
           slide: slide.sldId,
@@ -295,8 +300,8 @@ export function editsOf(
       for (const aspect of aspects) {
         const a = aspectOf(old, aspect);
         const b = aspectOf(el, aspect);
-        const to = b ? specOf(b) : null;
-        if (specKey(a ? specOf(a) : null) === specKey(to)) continue;
+        const to = b ? written(b) : null;
+        if (specKey(a ? written(a) : null) === specKey(to)) continue;
         out.push({
           kind: "thing",
           slide: slide.sldId,
@@ -330,7 +335,7 @@ export function partNow(pkg: PptxPackage, edit: Pick<ThingEdit, "slide" | "thing
   const shape = thingsOf(pkg, part).find((each) => each.id === edit.thing)?.el;
   if (!shape) return edit.aspect === "whole" ? null : undefined;
   const el = aspectOf(shape, edit.aspect);
-  return el ? specOf(el) : null;
+  return el ? written(el) : null;
 }
 
 /** Gives the slide each picture `edit` names that it lacks, and the edit's part with the
@@ -461,7 +466,7 @@ export const slideMark = (pkg: PptxPackage, slide: string): string | undefined =
 const partMark = (xml: XmlPart): string => {
   const known = marks.get(xml);
   if (known) return known;
-  const made = canonicalFingerprint(xml);
+  const made = canonicalFingerprint(partWithoutEditorMarks(xml));
   marks.set(xml, made);
   return made;
 };

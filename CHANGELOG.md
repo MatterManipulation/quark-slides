@@ -3,7 +3,7 @@
 ## Unreleased
 
 - A phone held sideways, or any short window, gives the slide all the height: the slides are a narrow rail beside it, the deck's row is one line with the zoom and the speaker notes, and notes, comments and versions open beside the slide. The slide is always fitted whole, however little room it has, and so is a slide show's and the presenter view's.
-- Undo takes back a row or column you added to a table also once you typed in it. It was refused as someone else's change, and so was undoing anything before it.
+- Undo takes back a row or column you added to a table also once you typed in it. It was refused as someone else's change, and so were undoing anything before it and deleting the slide.
 - Redo puts a copied, pasted or new thing back where it was, in its group and behind what was in front of it, rather than in front of everything.
 
 ## 0.1.0
