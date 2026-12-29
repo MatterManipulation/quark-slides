@@ -11,6 +11,10 @@
 
 import { toBase64 } from "../engine/core/src/automation/commands/base64.ts";
 import { OpBatch } from "../engine/core/src/automation/commands/op-batch.ts";
+import {
+  partWithoutEditorMarks,
+  withoutStructureMarks,
+} from "../engine/core/src/automation/commands/table-edit-marks.ts";
 import { cNvPrOf, isShape, shapesIn } from "../engine/core/src/automation/targets.ts";
 import {
   attr,
@@ -23,10 +27,13 @@ import {
   type PptxOp,
   type PptxPackage,
   presentationInfo,
+  REL,
   shapeTreeOf,
   specOf,
   type XmlPart,
 } from "../engine/core/src/store/index.ts";
+import { relationshipById } from "../engine/core/src/store/package/package.ts";
+import { bytesFingerprint } from "../engine/core/src/store/package/serialize.ts";
 
 import { type Carried, carriedOn, isOwned, leadOf, place, typed } from "./carried.js";
 
@@ -200,6 +207,11 @@ const rIdsOf = (spec: NodeSpec, into = new Set<string>()): Set<string> => {
 const mediaOf = (pkg: PptxPackage, part: string, spec: NodeSpec) =>
   carriedOn(pkg, part, rIdsOf(spec));
 
+/** An element as an edit carries it: without the engine's mark of a table whose rows, columns or
+ * merges changed. The mark is for rooms that mix edits of one table's cells; here a table goes
+ * whole, and each store that opens drops it. */
+const written = (el: Element): NodeSpec => withoutStructureMarks(specOf(el));
+
 /** The edits that take `before`'s things on `parts` to `after`'s: one per changed thing, its
  * text, its box, both, or the whole thing when anything else of it changed. Parts other than
  * slides aren't the person's edits of things, and give none. */
@@ -228,7 +240,7 @@ export function editsOf(
       const old = kept.has(id) ? had.get(id)?.el : undefined;
       if (old === el) continue;
       if (!old) {
-        const to = specOf(el);
+        const to = written(el);
         out.push({
           kind: "thing",
           slide: slide.sldId,
@@ -245,8 +257,8 @@ export function editsOf(
       for (const aspect of aspects) {
         const a = aspectOf(old, aspect);
         const b = aspectOf(el, aspect);
-        const to = b ? specOf(b) : null;
-        if (specKey(a ? specOf(a) : null) === specKey(to)) continue;
+        const to = b ? written(b) : null;
+        if (specKey(a ? written(a) : null) === specKey(to)) continue;
         out.push({
           kind: "thing",
           slide: slide.sldId,
@@ -280,7 +292,7 @@ export function partNow(pkg: PptxPackage, edit: Pick<ThingEdit, "slide" | "thing
   const shape = thingsOf(pkg, part).find((each) => each.id === edit.thing)?.el;
   if (!shape) return edit.aspect === "whole" ? null : undefined;
   const el = aspectOf(shape, edit.aspect);
-  return el ? specOf(el) : null;
+  return el ? written(el) : null;
 }
 
 /** Gives the slide what `edit` carries that it lacks, and the edit's part with the ids those have
@@ -407,24 +419,91 @@ export const reversed = (edit: ThingEdit, before: NodeSpec | null, at?: number):
   };
 };
 
+/** A slide's part marked without its relationship ids, and those ids in order: an element's by
+ * their attributes' names, as the mark takes them. Kept while the part is. */
+const linksOf = (xml: XmlPart): Links => {
+  const known = links.get(xml);
+  if (known) return known;
+  const ids: string[] = [];
+  const blank = (el: Element): Element => {
+    const named = el.attrs.filter((a) => a.ns === NS.r);
+    ids.push(...named.sort((a, b) => (a.local < b.local ? -1 : 1)).map((a) => a.value));
+    return {
+      ...el,
+      attrs: named.length
+        ? el.attrs.map((a) => (a.ns === NS.r ? { ...a, value: "" } : a))
+        : el.attrs,
+      children: el.children.map((child) => (child.type === "text" ? child : blank(child))),
+    };
+  };
+  const made = { mark: partMark({ ...xml, root: blank(xml.root) }), ids };
+  links.set(xml, made);
+  return made;
+};
+interface Links {
+  readonly mark: string;
+  readonly ids: readonly string[];
+}
+const links = new WeakMap<XmlPart, Links>();
+
+/** What the relationship `id` of a slide leads to: a picture by its bytes, else the id itself. */
+const linkMark = (pkg: PptxPackage, part: string, id: string): string => {
+  const rel = relationshipById(pkg, part, id);
+  const name = rel?.type === REL.image && rel.target && equivalentPartName(pkg, rel.target);
+  const picture = name ? pkg.parts.get(name) : undefined;
+  return picture?.kind === "binary" ? pictureMark(picture.bytes) : id;
+};
+
+const SAMPLES = 16;
+const SAMPLE_BYTES = 1024;
+/** A picture by its length and samples from its start to its end, so a deck of large photos opens
+ * as fast; a small one whole. A large one of the very same length that differs only between the
+ * samples is missed: a photo saved anew has another length. Kept while its bytes are. */
+const pictureMark = (bytes: Uint8Array): string => {
+  const known = marks.get(bytes);
+  if (known) return known;
+  let read = bytes;
+  if (bytes.length > SAMPLES * SAMPLE_BYTES) {
+    read = new Uint8Array(SAMPLES * SAMPLE_BYTES);
+    for (let n = 0; n < SAMPLES; n++) {
+      const from = Math.floor((n * (bytes.length - SAMPLE_BYTES)) / (SAMPLES - 1));
+      read.set(bytes.subarray(from, from + SAMPLE_BYTES), n * SAMPLE_BYTES);
+    }
+  }
+  const made = `${bytes.length} ${bytesFingerprint(read)}`;
+  marks.set(bytes, made);
+  return made;
+};
+
 /** A slide's own part and speaker notes as written, which any change of either moves: what an
- * Undo of a slide's deletion or duplication checks. Undefined for a slide the deck doesn't have. */
+ * Undo of a slide's deletion or duplication checks. A picture counts by its bytes, not by its
+ * relationship id: the window and the backend each number a new one. Undefined for a slide the
+ * deck doesn't have. */
 export const slideMark = (pkg: PptxPackage, slide: string): string | undefined => {
   const ref = presentationInfo(pkg).slides.find((each) => each.sldId === slide);
   const xml = ref ? pkg.parts.get(ref.partName) : undefined;
   if (xml?.kind !== "xml") return undefined;
-  const body = partMark(xml.xml);
+  const { mark, ids } = linksOf(xml.xml);
+  const body = [mark, ...ids.map((id) => linkMark(pkg, xml.partName, id))].join(" ");
   const notesName = ref?.notesPart ? equivalentPartName(pkg, ref.notesPart) : undefined;
   const notes = notesName ? pkg.parts.get(notesName) : undefined;
   if (!notes) return body;
-  return `${body}\0${notes.kind === "xml" ? partMark(notes.xml) : toBase64(notes.bytes)}`;
+  return `${body}\0${notes.kind === "xml" ? partMark(notes.xml) : bytesFingerprint(notes.bytes)}`;
 };
 const partMark = (xml: XmlPart): string => {
   const known = marks.get(xml);
   if (known) return known;
-  const made = canonicalFingerprint(xml);
+  const made = canonicalFingerprint(partWithoutEditorMarks(xml));
   marks.set(xml, made);
   return made;
 };
+/** Every slide's mark by its id: the backend sends a version's, the window compares its own. */
+export const slideMarks = (pkg: PptxPackage): Record<string, string> =>
+  Object.fromEntries(
+    presentationInfo(pkg).slides.flatMap(({ sldId }) => {
+      const mark = slideMark(pkg, sldId);
+      return mark === undefined ? [] : [[sldId, mark]];
+    }),
+  );
 /** A part's mark, kept while the part is: an edit makes a new part. */
 const marks = new WeakMap<object, string>();

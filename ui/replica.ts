@@ -48,6 +48,7 @@ import {
   thingOps,
   thingsOf,
 } from "../src/person-edits.js";
+import type { DeckAt } from "./outbox.js";
 
 /** What is on its way to the backend, and where it goes. */
 export interface Outlet {
@@ -64,8 +65,8 @@ interface Touched {
   readonly thing: string;
   readonly aspect: ThingEdit["aspect"];
   readonly before: NodeSpec | null;
-  /** Where a thing a gesture removed stood, to put it back there: among the slide's things
-   * or those of the group `in`. */
+  /** Where a thing a gesture removed stood, or one it made went, to put it there again: among
+   * the slide's things or those of the group `in`. */
   readonly at: number | undefined;
   readonly in: string | undefined;
   readonly beforeMedia: ThingEdit["media"];
@@ -100,13 +101,16 @@ export class DeckReplica implements EditorCollaborationSession {
   readonly sessionId: string;
   readonly identity = { actorId: "person", name: "You", role: "human" as const };
   readonly attached_: { port: CollaborationDocumentPort | null } = { port: null };
-  readonly confirmed: PptxDocumentStore;
+  confirmed: PptxDocumentStore;
   #epoch: string;
   #revision: number;
+  /** The furthest the backend answered an edit of the person's at. */
+  #accepted: DeckAt = { epoch: "", revision: 0 };
   #outlet: Outlet;
   #undo: Gesture[] = [];
   #redo: Gesture[] = [];
-  /** Parts the person changed in the editor since they were last taken from `confirmed`. */
+  /** Parts the person changed since they were last taken from `confirmed`, or that were taken
+   * with an edit on its way applied. */
   #dirty = new Set<string>();
   #listeners = new Set<() => void>();
   /** While the replica itself writes the editor's store. */
@@ -136,6 +140,19 @@ export class DeckReplica implements EditorCollaborationSession {
   }
   get revision() {
     return this.#revision;
+  }
+  /** The backend answered an edit of the person's, at `at`. */
+  accept({ epoch = "", revision = 0 }: Partial<DeckAt>) {
+    if (reaches({ epoch, revision }, this.#accepted)) this.#accepted = { epoch, revision };
+  }
+  /** Whether the deck at `at` has every edit the backend answered, which its feed can bring
+   * after the answer. Until `confirmed` does, a part taken from it loses the person's words. */
+  caughtUp(at: DeckAt = this) {
+    return reaches(at, this.#accepted);
+  }
+  /** Whether the editor may have other than `confirmed` with no edit on its way to say why. */
+  get astray() {
+    return this.#dirty.size > 0 && this.#outlet.pending().length === 0;
   }
   /** What Undo or Redo last couldn't do, until the next step or the person puts it away. */
   get said() {
@@ -236,8 +253,8 @@ export class DeckReplica implements EditorCollaborationSession {
         thing: edit.thing,
         aspect: edit.aspect,
         before,
-        at: stood?.index,
-        in: stood?.group,
+        at: stood ? stood.index : edit.at,
+        in: stood ? stood.group : edit.in,
         beforeMedia: before ? picturesOf(tx.before, edit.slide, before) : undefined,
         after: edit.to,
         afterMedia: edit.media,
@@ -287,10 +304,16 @@ export class DeckReplica implements EditorCollaborationSession {
         return this.#refuse();
       edits = [...(back ? gesture.back : gesture.forward)];
     }
+    // A step the deck can't take is refused before it moves: its slide or group is gone. While
+    // a slide is on its way back or being made, the backend tells.
+    const things = edits.filter((edit): edit is ThingEdit => edit.kind === "thing");
+    const coming = this.#outlet
+      .pending()
+      .some(({ kind }) => kind === "restore" || kind === "add" || kind === "duplicate");
+    if (!coming && "unkept" in thingOps(now, things)) return this.#refuse();
     from.pop();
     to.push(gesture);
     this.#said = undefined;
-    const things = edits.filter((edit): edit is ThingEdit => edit.kind === "thing");
     if (things.length) this.#write(things);
     this.#outlet.put(edits);
     this.#notify();
@@ -315,14 +338,15 @@ export class DeckReplica implements EditorCollaborationSession {
     if (!port) return;
     const made = thingOps(port.package(), edits);
     if ("unkept" in made) return;
+    for (const op of made.ops) this.#dirty.add(op.part);
     this.#apply(port, made.ops);
   }
 
-  #apply(port: CollaborationDocumentPort, ops: readonly PptxOp[]) {
-    if (ops.length === 0) return;
+  #apply(port: CollaborationDocumentPort, ops: readonly PptxOp[]): boolean {
+    if (ops.length === 0) return true;
     this.#writing += 1;
     try {
-      port.applyRemote(ops, "follow");
+      return port.applyRemote(ops, "follow").ok;
     } finally {
       this.#writing -= 1;
     }
@@ -331,15 +355,22 @@ export class DeckReplica implements EditorCollaborationSession {
   // ---- Following the backend -------------------------------------------------------------------
 
   /** The backend's commits since the last one taken, in order; the editor's store takes the
-   * parts they touched again. False when they don't follow on (another epoch, a gap, a refusal):
-   * the deck opens again from its source. */
-  follow(epoch: string, revision: number, changes: readonly Change[]): boolean {
-    if (epoch !== this.#epoch) return false;
-    if (revision <= this.#revision) return true;
-    const fresh = changes.filter((change) => change.revision > this.#revision);
-    const first = fresh[0];
-    if (!first || first.revision !== this.#revision + 1) return false;
+   * parts they touched again. Another epoch (the backend's store opened again) is followed from
+   * the package it opened, `base`: every part is taken again, and Undo stays, as it names the
+   * file's ids. False when they don't follow on (another epoch without its `base`, a gap, a
+   * refusal): the deck opens again from its source. */
+  follow(epoch: string, revision: number, changes: readonly Change[], base?: PptxPackage): boolean {
     const parts = new Set<string>();
+    if (base) {
+      for (const pkg of [base, this.shown]) for (const part of pkg.parts.keys()) parts.add(part);
+      this.confirmed = openStore(base);
+      this.#epoch = epoch;
+      this.#revision = 0;
+    }
+    if (epoch !== this.#epoch) return false;
+    if (revision <= this.#revision && !base) return true;
+    const fresh = changes.filter((change) => change.revision > this.#revision);
+    if (revision > this.#revision && fresh[0]?.revision !== this.#revision + 1) return false;
     for (const change of fresh) {
       const done = this.confirmed.transact(change.ops, { origin: "remote" });
       if (!done.ok) return false;
@@ -348,36 +379,36 @@ export class DeckReplica implements EditorCollaborationSession {
     }
     // Before the editor is attached, its store is the bytes it opens: these parts are taken
     // again once it is.
-    if (this.attached_.port) this.rebase([...parts]);
-    else for (const part of parts) this.#dirty.add(part);
+    if (!this.attached_.port) for (const part of parts) this.#dirty.add(part);
+    else if (!this.rebase([...parts]) && base) return false;
     this.#notify();
     return true;
   }
 
   /** Takes `parts`, and every part the person changed since, again from `confirmed` with the
-   * edits on their way applied, in the editor's store. */
-  rebase(parts: readonly string[]) {
+   * edits on their way applied, in the editor's store. False when it can't take them. */
+  rebase(parts: readonly string[]): boolean {
     const port = this.attached_.port;
-    if (!port) return;
+    if (!port) return false;
     this.beforeRebase?.();
     const pending = this.#outlet
       .pending()
       .filter((edit): edit is ThingEdit => edit.kind === "thing");
     const wanted = new Set([...parts, ...this.#dirty]);
+    this.#dirty.clear();
     const scratch = openStoreOver(this.confirmed.package);
     // Each edit on its way applies on its own: one that can't keep any more is left out.
     for (const edit of pending) {
       const made = thingOps(scratch.package, [edit]);
       if ("unkept" in made) continue;
       if (made.ops.length && scratch.transact(made.ops, { origin: "remote" }).ok)
-        for (const op of made.ops) wanted.add(op.part);
+        for (const op of made.ops) this.#dirty.add(op.part);
     }
-    this.#dirty.clear();
+    for (const part of this.#dirty) wanted.add(part);
     const shown = port.package();
     const target = mixed(shown, scratch.package, wanted);
     const diff = diffPackages(shown, target);
-    if (!diff.ok) return;
-    this.#apply(port, diff.ops);
+    return diff.ok && this.#apply(port, diff.ops);
   }
 
   /** The slide ids in order, as the backend holds them. */
@@ -385,6 +416,10 @@ export class DeckReplica implements EditorCollaborationSession {
     return presentationInfo(this.confirmed.package).slides.map((slide) => slide.sldId);
   }
 }
+
+/** Whether a deck at `at` is as far as `to`: epochs sort in the order their stores opened. */
+const reaches = (at: DeckAt, to: DeckAt) =>
+  at.epoch > to.epoch || (at.epoch === to.epoch && at.revision >= to.revision);
 
 /** A store over a package to try edits on, which nothing else sees. */
 const openStoreOver = (pkg: PptxPackage) => openStore(pkg);
@@ -438,8 +473,13 @@ const editsHold = (pkg: PptxPackage, edits: readonly PersonEdit[]): boolean => {
       }
       case "move":
         return edit.expect === undefined || order.indexOf(edit.slide) === edit.expect;
+      // One that's gone already is as the step leaves it.
       case "delete":
-        return edit.expect === undefined || slideMark(pkg, edit.slide) === edit.expect;
+        return (
+          edit.expect === undefined ||
+          !order.includes(edit.slide) ||
+          slideMark(pkg, edit.slide) === edit.expect
+        );
       default:
         return true;
     }

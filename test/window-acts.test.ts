@@ -5,11 +5,15 @@
 import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "@effect/vitest";
+import { expect, it, vi } from "@effect/vitest";
 import { runQuark } from "@matter/testing";
 import * as Effect from "effect/Effect";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
+import { PNG } from "pngjs";
+import { notesText } from "../engine/core/src/automation/commands/notes-commands.ts";
 import { openStore } from "../engine/core/src/automation/commands/open-store.ts";
+import { deckSections } from "../engine/core/src/automation/commands/slide-sections.ts";
+import { createStoreAutomationHost } from "../engine/core/src/automation/server-host.ts";
 import { copyShapes } from "../engine/core/src/editor/clipboard.ts";
 import { createPptxEditor } from "../engine/core/src/editor/pptx-editor.ts";
 import {
@@ -20,16 +24,33 @@ import {
   relsPartName,
   relTarget,
   serializeXmlPart,
+  writePptx,
 } from "../engine/core/src/store/index.ts";
+import { withoutNotesMaster } from "../engine/fixtures/builder.ts";
 import { packageIntegrity } from "../engine/fixtures/package-integrity.ts";
+import { nextEpoch } from "../src/decks.js";
 import type { PersonEdit } from "../src/model.js";
-import { partNow, thingsOf } from "../src/person-edits.js";
+import { editsOf, partNow, slideMark, slideMarks, thingsOf } from "../src/person-edits.js";
 import { Decks, Tools } from "../src/service.js";
+import { outbox, type Send } from "../ui/outbox.js";
 import { DeckReplica } from "../ui/replica.js";
-import { addSteps, duplicateSteps } from "../ui/slide-steps.js";
-import { edit, fill, layoutId, quarkFolder, scratch } from "./support.js";
+import { addSteps, deleteSteps, duplicateSteps } from "../ui/slide-steps.js";
+import { edit, fill, fixture, layoutId, quarkFolder, scratch } from "./support.js";
+
+const PIXEL_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64",
+);
 
 const yes = () => runQuark({ folder: quarkFolder, answer: () => "confirmed" });
+
+it("names each store after the last, even when the clock is set back", () => {
+  const first = nextEpoch();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() - 3_600_000);
+  const next = [nextEpoch(), nextEpoch()];
+  clock.mockRestore();
+  expect([first, ...next].sort()).toEqual([first, ...next]);
+});
 
 /** A deck of three slides with titles, and the window's view of its first slide. */
 const threeSlides = (quark: Effect.Success<ReturnType<typeof yes>>) =>
@@ -45,6 +66,48 @@ const threeSlides = (quark: Effect.Success<ReturnType<typeof yes>>) =>
     for (const [at, slide] of slides.entries())
       yield* fill(quark, made.deck, slide.id, `Slide ${at + 1}`);
     return { deck: made.deck, slides: slides.map((slide) => slide.id) };
+  });
+
+/** The fixture `name` with files of it changed, in `folder`. */
+const withFiles = (name: string, folder: string, files: Record<string, (was: string) => string>) =>
+  Effect.promise(async () => {
+    const entries = unzipSync(new Uint8Array(readFileSync(fixture(name))));
+    for (const [at, change] of Object.entries(files))
+      entries[at] = strToU8(change(strFromU8(entries[at] ?? new Uint8Array())));
+    const file = join(folder, name);
+    await writeFile(file, zipSync(entries));
+    return file;
+  });
+
+/** The fixture `name` with PowerPoint's own id (p14:creationId) on its first slide, in `folder`. */
+const withCreationId = (name: string, folder: string) =>
+  withFiles(name, folder, {
+    "ppt/slides/slide1.xml": (xml) =>
+      xml.replace(
+        "</p:sld>",
+        '<p:extLst><p:ext uri="{BB962C8B-B14F-4D97-AF65-F5344CB8AC3E}">' +
+          '<p14:creationId xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" val="100"/>' +
+          "</p:ext></p:extLst></p:sld>",
+      ),
+  });
+
+/** What `packageIntegrity` says of the deck's file, whatever its slides' parts are named. */
+const issuesOf = (quark: { dataDir: string }, deck: string) =>
+  Effect.sync(() =>
+    packageIntegrity(
+      new Uint8Array(readFileSync(join(quark.dataDir, "decks", deck, "deck.pptx"))),
+    ).issues.map((issue) => issue.replace(/slide\d+\.xml/, "slide")),
+  );
+
+/** A window's session on `base`, which numbers what it makes as a window does. */
+const windowOn = (base: PptxPackage) =>
+  new DeckReplica({
+    deck: "deck",
+    epoch: "e1",
+    revision: 0,
+    base,
+    outlet: { pending: () => [], put: () => {} },
+    sessionId: "window-1",
   });
 
 /** The deck's file as it is now, opened as the window opens it. */
@@ -82,12 +145,17 @@ it.effect(
       expect(after.things[0]?.text).toBe("Board review");
 
       // An agent writes the same title, then the window's call goes again (its answer was
-      // lost): it answers as the first time and sets nothing, even after a restart.
+      // lost): it sets nothing, even after a restart, and answers where the deck is now.
       yield* fill(quark, deck, first, "The agent's title");
+      const live = yield* quark.follow(Decks.deck, { deck });
+      const { epoch, revision } = yield* live.until((value) => value.revision > once.revision);
       const twice = yield* quark.call(Decks.edit, { deck, changeId: "typed-1", edits });
-      expect(twice.revision).toBe(once.revision);
+      expect(twice).toEqual({ epoch, revision });
+      expect(epoch).toBe(once.epoch);
       yield* quark.restart;
-      yield* quark.call(Decks.edit, { deck, changeId: "typed-1", edits });
+      const later = yield* quark.call(Decks.edit, { deck, changeId: "typed-1", edits });
+      expect(later.epoch > epoch).toBe(true);
+      expect(later.revision).toBe(0);
       expect((yield* quark.agent.call(Tools.read, { deck, slide: first })).things[0]?.text).toBe(
         "The agent's title",
       );
@@ -100,6 +168,109 @@ it.effect(
       expect(again).toMatchObject({ code: "EDIT_UNKEPT", why: "changed" });
       const kept = yield* quark.agent.call(Tools.read, { deck, slide: first });
       expect(kept.things[0]?.text).toBe("The agent's title");
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "words typed before and after an edit of a thing that is gone stay, and that edit alone is refused",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const { deck, slides } = yield* threeSlides(quark);
+      const typed = (slide: string | undefined, words: string, thing?: string) =>
+        Effect.gen(function* () {
+          if (!slide) throw new Error("slides");
+          const [title] = (yield* quark.agent.call(Tools.read, { deck, slide })).things;
+          if (!title) throw new Error("a title");
+          const pkg = yield* shown(quark, deck);
+          const now = partNow(pkg, { slide, thing: title.id, aspect: "text" });
+          const to = JSON.parse(JSON.stringify(now).replace(/Slide \d/, words));
+          return {
+            kind: "thing" as const,
+            slide,
+            thing: thing ?? title.id,
+            aspect: "text" as const,
+            to,
+          };
+        });
+      const edits = [
+        yield* typed(slides[0], "Before it"),
+        yield* typed(slides[1], "Nowhere", "999"),
+        yield* typed(slides[2], "After it"),
+      ];
+      const refused = yield* quark
+        .call(Decks.edit, { deck, changeId: "around", edits })
+        .pipe(Effect.flip);
+      expect(refused).toMatchObject({ code: "EDIT_UNKEPT", why: "thing-gone" });
+      const { slides: now } = yield* quark.agent.call(Tools.outline, { deck });
+      expect(now.map((slide) => slide.title)).toEqual(["Before it", "Slide 2", "After it"]);
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "a gesture of more than 500 things goes out as one batch, set once though its answer is lost, and its Undo leaves only what someone changed",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const { deck, slides } = yield* threeSlides(quark);
+      const slide = slides[0] ?? "";
+      const things = Effect.map(shown(quark, deck), (pkg) => thingsOf(pkg, partOf(pkg, slide)));
+      const id = (yield* things)[0]?.id ?? "";
+      const title = partNow(yield* shown(quark, deck), { slide, thing: id, aspect: "whole" });
+      const pasted = Array.from({ length: 600 }, (_, at) => ({
+        kind: "thing" as const,
+        slide,
+        thing: String(1000 + at),
+        aspect: "whole" as const,
+        at: 1 + at,
+        to: JSON.parse(JSON.stringify(title).replace(`"value":"${id}"`, `"value":"${1000 + at}"`)),
+      }));
+
+      // The first answer is lost on its way, after the deck took the batch.
+      const run = Effect.runPromiseWith(yield* Effect.context<never>());
+      const asked: Parameters<Send>[0][] = [];
+      const send: Send = async (input) => {
+        asked.push(input);
+        const ran = await run(
+          quark.call(Decks.edit, input).pipe(
+            Effect.match({
+              onSuccess: (value) => ({ outcome: "answered" as const, ok: true as const, value }),
+              onFailure: (problem) => ({
+                outcome: "answered" as const,
+                ok: false as const,
+                problem,
+              }),
+            }),
+          ),
+        );
+        return asked.length === 1
+          ? { outcome: "unknown", problem: { message: "The call was cut." } as never }
+          : ran;
+      };
+      outbox.reset();
+      outbox.put("here", deck, pasted, send);
+      yield* Effect.promise(() =>
+        vi.waitFor(() => {
+          const { out, waiting } = outbox.lane("here", deck);
+          expect([out, waiting]).toEqual([undefined, []]);
+        }, 60_000),
+      );
+      expect(outbox.lane("here", deck).refused).toBeUndefined();
+      expect(asked.map(({ edits }) => edits.length)).toEqual([600, 600]);
+      expect(asked[1]?.changeId).toBe(asked[0]?.changeId);
+      expect(yield* things).toHaveLength(601);
+
+      // Someone else changes the last thing: the Undo takes all the others away.
+      const last = { kind: "thing" as const, slide, thing: "1599", aspect: "text" as const };
+      yield* quark.call(Decks.edit, { deck, changeId: "else", edits: [{ ...last, to: null }] });
+      const undo = pasted.map(({ at: _at, to, ...rest }) => ({ ...rest, to: null, expect: to }));
+      const refused = yield* quark
+        .call(Decks.edit, { deck, changeId: "undo-1", edits: undo })
+        .pipe(Effect.flip);
+      expect(refused).toMatchObject({ code: "EDIT_UNKEPT", why: "changed" });
+      expect((yield* things).map((each) => each.id)).toEqual([id, "1599"]);
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );
@@ -182,6 +353,91 @@ it.effect(
 );
 
 it.effect(
+  "the first note in a deck with no notes master is kept with the words typed beside it, and undone",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const made = yield* threeSlides(quark);
+      const file = join(yield* scratch, "bare.pptx");
+      const bytes = readFileSync(join(quark.dataDir, "decks", made.deck, "deck.pptx"));
+      yield* Effect.promise(() => writeFile(file, withoutNotesMaster(new Uint8Array(bytes))));
+      const { deck } = yield* quark.agent.call(Tools.import, { path: file });
+      const pkg = yield* shown(quark, deck);
+      expect(presentationInfo(pkg).notesMasterPart).toBeUndefined();
+      const [slide = ""] = made.slides;
+      const [title] = thingsOf(pkg, partOf(pkg, slide));
+      const text = { slide, thing: title?.id ?? "", aspect: "text" as const };
+      const to = JSON.parse(JSON.stringify(partNow(pkg, text)).replace("Slide 1", "Board review"));
+      const note = { kind: "notes" as const, slide };
+      yield* quark.call(Decks.edit, {
+        deck,
+        changeId: "first-note",
+        edits: [
+          { kind: "thing", ...text, to },
+          { ...note, text: "Say hello", expect: "" },
+        ],
+      });
+      const kept = yield* quark.agent.call(Tools.read, { deck, slide });
+      expect(kept.things[0]?.text).toBe("Board review");
+      expect(kept.notes).toBe("Say hello");
+      expect(presentationInfo(yield* shown(quark, deck)).notesMasterPart).toBeDefined();
+      yield* quark.call(Decks.edit, {
+        deck,
+        changeId: "undo-note",
+        edits: [{ ...note, text: "", expect: "Say hello" }],
+      });
+      const undone = yield* quark.agent.call(Tools.read, { deck, slide });
+      expect(undone.notes ?? "").toBe("");
+      expect(undone.things[0]?.text).toBe("Board review");
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "notes on a notes slide that doesn't read are refused alone, and the words around them are kept",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const made = yield* threeSlides(quark);
+      const [slide = "", second = ""] = made.slides;
+      const note = { kind: "notes" as const, slide };
+      yield* quark.call(Decks.edit, {
+        deck: made.deck,
+        changeId: "note",
+        edits: [{ ...note, text: "Old" }],
+      });
+      const bytes = readFileSync(join(quark.dataDir, "decks", made.deck, "deck.pptx"));
+      const files = unzipSync(new Uint8Array(bytes));
+      const broken = Object.keys(files).filter((name) => /notesSlide\d+\.xml$/.test(name));
+      expect(broken).toHaveLength(1);
+      for (const name of broken) files[name] = strToU8("<p:notes><broken");
+      const file = join(yield* scratch, "broken.pptx");
+      yield* Effect.promise(() => writeFile(file, zipSync(files)));
+      const { deck } = yield* quark.agent.call(Tools.import, { path: file });
+      const pkg = yield* shown(quark, deck);
+      const typed = (on: string, from: string, words: string) => {
+        const [title] = thingsOf(pkg, partOf(pkg, on));
+        const text = { slide: on, thing: title?.id ?? "", aspect: "text" as const };
+        const to = JSON.parse(JSON.stringify(partNow(pkg, text)).replace(from, words));
+        return { kind: "thing" as const, ...text, to };
+      };
+      const edits = [
+        typed(slide, "Slide 1", "Before"),
+        { ...note, text: "Say", expect: "" },
+        { ...note, text: "Say hello", expect: "Say" },
+        typed(second, "Slide 2", "After"),
+      ];
+      const sends = quark.call(Decks.edit, { deck, changeId: "typed", edits }).pipe(Effect.flip);
+      // Sent again, it answers the same.
+      for (const refusal of [yield* sends, yield* sends])
+        expect(refusal).toMatchObject({ code: "EDIT_UNKEPT", why: "taken" });
+      const words = (yield* quark.agent.call(Tools.outline, { deck })).slides;
+      expect(words.map((each) => each.title)).toEqual(["Before", "After", "Slide 3"]);
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
   "Undo of Duplicate takes the copy away while it is as made, and is refused once an agent edited it",
   () =>
     Effect.gen(function* () {
@@ -231,27 +487,116 @@ it.effect(
   { timeout: 120_000 },
 );
 
+it("a slide's mark is the same however its pictures are numbered, and moves with a picture's bytes, its place and the notes", () => {
+  const picture = (shade: number) => {
+    const png = new PNG({ width: 2, height: 2 });
+    png.data.fill(shade);
+    return PNG.sync.write(png).toString("base64");
+  };
+  /** A slide with a picture for each of `shades`, whose relationship ids count from `first`; `link`
+   * writes each picture's own attribute and a second one beside it. */
+  const deck = (shades: readonly number[], first: number, notes = "Say hello", link = "$&") => {
+    const read = readPptx(
+      new Uint8Array(readFileSync(join(import.meta.dirname, "../assets/blank.pptx"))),
+    );
+    if (!read.ok) throw new Error("reads");
+    const store = openStore(read.pkg);
+    const slide = { result: 0 };
+    const made = createStoreAutomationHost(store).execute({
+      operations: [
+        { op: "addSlide" },
+        { op: "setSlideNotes", slide, text: notes },
+        ...shades.map((shade) => ({
+          op: "addShape" as const,
+          container: slide,
+          shape: { kind: "picture" as const, base64: picture(shade) },
+        })),
+      ],
+    });
+    if (!made.ok) throw new Error(JSON.stringify(made.results));
+    const files = unzipSync(writePptx(store.package));
+    for (const name of Object.keys(files).filter((each) => /slides\/(_rels\/)?slide1\./.test(each)))
+      files[name] = strToU8(
+        strFromU8(files[name] ?? new Uint8Array())
+          .replace(/"rId(\d+)"/g, (_, id) => `"rId${first + Number(id)}"`)
+          .replace(/r:embed=("rId\d+")/g, link),
+      );
+    const again = readPptx(zipSync(files));
+    if (!again.ok) throw new Error("reads again");
+    const id = presentationInfo(again.pkg).slides[0]?.sldId ?? "";
+    const mark = slideMark(again.pkg, id);
+    expect(mark).toEqual(expect.any(String));
+    return mark;
+  };
+  const mark = deck([10, 200], 0);
+  expect(deck([10, 200], 40)).toBe(mark);
+  expect(deck([10, 201], 0)).not.toBe(mark);
+  expect(deck([200, 10], 0)).not.toBe(mark);
+  expect(deck([10, 200], 0, "Say goodbye")).not.toBe(mark);
+  const linked = deck([10, 200], 0, "Say hello", 'r:embed=$1 r:link="rId99"');
+  expect(deck([10, 200], 0, "Say hello", 'r:link="rId99" r:embed=$1')).toBe(linked);
+  expect(deck([10, 200], 0, "Say hello", 'r:link=$1 r:embed="rId99"')).not.toBe(linked);
+});
+
+it.effect(
+  "a slide is deleted right after a picture on it was replaced or pasted, before the answer or after it",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const { deck, slides } = yield* threeSlides(quark);
+      const png = (shade: number) => {
+        const made = new PNG({ width: 2, height: 2 });
+        made.data.fill(shade);
+        return new Uint8Array(PNG.sync.write(made));
+      };
+      const path = join(yield* scratch, "photo.png");
+      yield* Effect.promise(() => writeFile(path, png(10)));
+      const acts = [
+        { type: "replaceImage", shade: 200, answered: false },
+        { type: "replaceImage", shade: 10, answered: true },
+        { type: "insertImage", shade: 90, answered: false },
+      ] as const;
+      for (const [at, { type, shade, answered }] of acts.entries()) {
+        const slide = slides[at] ?? "";
+        yield* edit(quark, deck, [
+          { op: "getSlide", key: { id: slide }, ref: "s" },
+          { op: "addShape", container: { ref: "s" }, shape: { kind: "picture", path } },
+        ]);
+        // The window numbers the new picture its own way. The slide is the deck's first by now.
+        const pkg = yield* shown(quark, deck);
+        const picture = thingsOf(pkg, partOf(pkg, slide)).at(-1);
+        const editor = createPptxEditor({
+          modules: [{ id: "collaboration", collaboration: { session: windowOn(pkg) } }],
+          substitutes: false,
+        });
+        yield* Effect.promise(() => editor.load(writePptx(pkg)));
+        editor.setSelection({ kind: "shapes", nodeIds: [picture?.el.id ?? ""] });
+        const before = editor.session?.store.package ?? pkg;
+        const size = { mime: "image/png", width: 2, height: 2 };
+        expect(editor.exec({ type, bytes: png(shade), ...size }).ok).toBe(true);
+        const after = editor.session?.store.package ?? pkg;
+        const edits = editsOf(before, after, [partOf(after, slide)]);
+        expect(edits).toHaveLength(1);
+        const { forward } = deleteSteps(after, [slide]);
+        editor.destroy();
+        const batches = answered ? [edits, forward] : [[...edits, ...forward]];
+        for (const [n, batch] of batches.entries())
+          yield* quark.call(Decks.edit, { deck, changeId: `${slide}-${n}`, edits: batch });
+      }
+      const left = yield* quark.agent.call(Tools.outline, { deck });
+      expect(left.slides).toEqual([]);
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
 it.effect(
   "Undo of Duplicate works on a PowerPoint slide whose duplication mints a fresh creationId",
   () =>
     Effect.gen(function* () {
       const quark = yield* yes();
       const folder = yield* scratch;
-      // Add a PowerPoint p14:creationId to slide 1 so duplication must mint a fresh one.
-      const entries = unzipSync(
-        new Uint8Array(readFileSync(join(import.meta.dirname, "../engine/fixtures/sample.pptx"))),
-      );
-      const slide1 = strFromU8(entries["ppt/slides/slide1.xml"] ?? new Uint8Array());
-      entries["ppt/slides/slide1.xml"] = strToU8(
-        slide1.replace(
-          "</p:sld>",
-          '<p:extLst><p:ext uri="{BB962C8B-B14F-4D97-AF65-F5344CB8AC3E}">' +
-            '<p14:creationId xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" val="100"/>' +
-            "</p:ext></p:extLst></p:sld>",
-        ),
-      );
-      const file = join(folder, "with-creation-id.pptx");
-      yield* Effect.promise(() => writeFile(file, zipSync(entries)));
+      // Slide 1 has PowerPoint's p14:creationId, so duplication must mint a fresh one.
+      const file = yield* withCreationId("sample.pptx", folder);
       const imported = yield* quark.call(Decks.importFile, { path: file, name: "CreationId" });
       const deck = imported.id;
       const before = (yield* quark.agent.call(Tools.outline, { deck })).slides.map((s) => s.id);
@@ -308,7 +653,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const quark = yield* yes();
-      const { deck } = yield* threeSlides(quark);
+      const { deck, slides } = yield* threeSlides(quark);
       const kept = yield* quark.call(Decks.saveVersion, { deck, note: "First draft" });
       expect(kept.version).toBeGreaterThan(1);
       const version = yield* quark.call(Decks.version, { deck, version: kept.version });
@@ -316,6 +661,17 @@ it.effect(
       expect(read.ok && presentationInfo(read.pkg).slides.length).toBe(3);
       const missing = yield* quark.call(Decks.version, { deck, version: 99 }).pipe(Effect.flip);
       expect(missing).toMatchObject({ code: "VERSION_NOT_FOUND" });
+
+      // What a window compares its slides with to dot those changed since: the version's
+      // marks, which stay the version's while the deck changes.
+      const marks = () => quark.call(Decks.versionMarks, { deck, version: kept.version });
+      expect(yield* marks()).toEqual(slideMarks(yield* shown(quark, deck)));
+      yield* fill(quark, deck, slides[1] ?? "", "Changed since");
+      const now = slideMarks(yield* shown(quark, deck));
+      const then = yield* marks();
+      expect(slides.map((slide) => then[slide] === now[slide])).toEqual([true, false, true]);
+      const none = yield* quark.call(Decks.versionMarks, { deck, version: 99 }).pipe(Effect.flip);
+      expect(none).toMatchObject({ code: "VERSION_NOT_FOUND" });
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );
@@ -428,6 +784,315 @@ it.effect(
   { timeout: 120_000 },
 );
 
+/** Everything the slide `id` holds in its deck's file: its place, notes, and each part it names
+ * (its chart with the workbook, pictures, its comments' words), by what the part is. */
+const heldBy = (pkg: Parameters<typeof thingsOf>[0], id: string) => {
+  const at = presentationInfo(pkg).slides.findIndex((slide) => slide.sldId === id);
+  const named = (part: string): [string, unknown][] =>
+    relationshipsOf(pkg, part).flatMap(({ type, target }): [string, unknown][] => {
+      const kind = type.split("/").at(-1) ?? "";
+      const held = target ? pkg.parts.get(target) : undefined;
+      if (!target || !held || ["slideLayout", "notesSlide"].includes(kind)) return [];
+      const inside =
+        held.kind === "xml"
+          ? serializeXmlPart(held.xml).replace(/<[^>]*>/g, "")
+          : Buffer.from(held.bytes).toString("hex");
+      return [[kind, inside], ...named(target)];
+    });
+  return { at, notes: notesText(pkg, at), parts: named(partOf(pkg, id)) };
+};
+
+it.effect(
+  "a slide deleted and brought back has its place, notes, chart with its workbook, picture and comments",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const picture = join(yield* scratch, "dot.png");
+      yield* Effect.promise(() => writeFile(picture, PIXEL_PNG));
+      const { id: deck } = yield* quark.call(Decks.importFile, {
+        path: fixture("slide-structure.pptx"),
+      });
+      const [slide = "", next = ""] = (yield* quark.agent.call(Tools.outline, {
+        deck,
+      })).slides.map((each) => each.id);
+      yield* edit(quark, deck, [
+        { op: "getSlide", key: { id: slide } },
+        { op: "setSlideNotes", slide: { result: 0 }, text: "Say this slowly" },
+        {
+          op: "addShape",
+          container: { result: 0 },
+          shape: { kind: "picture", path: picture },
+        },
+      ]);
+      const before = heldBy(yield* shown(quark, deck), slide);
+      expect(before.parts.map(([kind]) => kind).sort()).toEqual([
+        "chart",
+        "comments",
+        "image",
+        "package",
+      ]);
+
+      yield* quark.call(Decks.edit, {
+        deck,
+        changeId: "gone",
+        edits: [{ kind: "delete", slide }],
+      });
+      const without = yield* shown(quark, deck);
+      expect(presentationInfo(without).slides[0]?.sldId).toBe(next);
+      expect([...without.parts.keys()].filter((name) => name.includes("/charts/"))).toEqual([]);
+
+      yield* quark.call(Decks.edit, {
+        deck,
+        changeId: "back",
+        edits: [{ kind: "restore", slide, at: 0 }],
+      });
+      expect(heldBy(yield* shown(quark, deck), slide)).toEqual(before);
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "a slide brought back is as it was, its link to another slide and PowerPoint's id with it, so Redo takes it away again",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const path = yield* withCreationId("hyperlinks.pptx", yield* scratch);
+      const { id: deck } = yield* quark.call(Decks.importFile, { path });
+      const before = yield* shown(quark, deck);
+      const ids = presentationInfo(before).slides.map((slide) => slide.sldId);
+      const [slide = ""] = ids;
+      const { forward, back } = deleteSteps(before, [slide]);
+      const send = (changeId: string, edits: typeof forward) =>
+        quark.call(Decks.edit, { deck, changeId, edits });
+      // The fixture's first slide has empty `r:id`s, which go and come back with it.
+      const issues = issuesOf(quark, deck);
+      const untouched = yield* issues;
+      yield* send("gone", forward);
+      expect(yield* issues).toEqual([]);
+      yield* send("back", back);
+      expect(yield* issues).toEqual(untouched);
+      const after = yield* shown(quark, deck);
+      expect(slideMark(after, slide)).toBe(slideMark(before, slide));
+      expect(partOf(after, ids[2] ?? "")).toBe(
+        relationshipsOf(after, partOf(after, slide)).find(({ type }) => type.endsWith("/slide"))
+          ?.target,
+      );
+      yield* send("gone again", forward);
+      expect(presentationInfo(yield* shown(quark, deck)).slides).toHaveLength(ids.length - 1);
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+const RELS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const RELS_2018 = "http://schemas.microsoft.com/office/2018/10/relationships";
+const P188 = "http://schemas.microsoft.com/office/powerpoint/2018/8/main";
+/** A relationships part with one more. */
+const related = (id: string, type: string, target: string) => (xml: string) =>
+  xml.replace(
+    "</Relationships>",
+    `<Relationship Id="${id}" Type="${type}" Target="${target}"/></Relationships>`,
+  );
+
+it.effect(
+  "a slide with a threaded comment and an embedded control comes back with both",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const author = "{BBBBBBBB-1111-4222-8333-444444444444}";
+      const comment = "ppt/comments/modernComment_1.xml";
+      const control = "ppt/activeX/activeX1.xml";
+      const path = yield* withFiles("hyperlinks.pptx", yield* scratch, {
+        "[Content_Types].xml": (xml) =>
+          xml.replace(
+            "</Types>",
+            `<Override PartName="/${comment}" ContentType="application/vnd.ms-powerpoint.comments+xml"/>` +
+              '<Override PartName="/ppt/authors.xml" ContentType="application/vnd.ms-powerpoint.authors+xml"/>' +
+              `<Override PartName="/${control}" ContentType="application/vnd.ms-office.activeX+xml"/></Types>`,
+          ),
+        "ppt/_rels/presentation.xml.rels": related("rIdA", `${RELS_2018}/authors`, "authors.xml"),
+        "ppt/authors.xml": () =>
+          `<p188:authorLst xmlns:p188="${P188}"><p188:author id="${author}" name="Ana" initials="A" userId="Ana" providerId="None"/></p188:authorLst>`,
+        "ppt/slides/_rels/slide2.xml.rels": (xml) =>
+          related(
+            "rIdO",
+            `${RELS}/control`,
+            "../activeX/activeX1.xml",
+          )(related("rIdC", `${RELS_2018}/comments`, "../comments/modernComment_1.xml")(xml)),
+        // As PowerPoint names the slide's comment list on the slide.
+        "ppt/slides/slide2.xml": (xml) =>
+          xml.replace(
+            "</p:sld>",
+            `<p:extLst><p:ext uri="{6950BFC3-D8DA-4A85-94F7-54DA5524770B}"><p188:commentRel xmlns:p188="${P188}" r:id="rIdC"/></p:ext></p:extLst></p:sld>`,
+          ),
+        [comment]: () =>
+          `<p188:cmLst xmlns:p188="${P188}" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p188:cm id="{AAAAAAAA-1111-4222-8333-444444444444}" authorId="${author}" created="2026-01-01T00:00:00.000"><p188:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Say more</a:t></a:r></a:p></p188:txBody></p188:cm></p188:cmLst>`,
+        [control]: () => '<ax:ocx xmlns:ax="http://schemas.microsoft.com/office/2006/activeX"/>',
+      });
+      const { id: deck } = yield* quark.call(Decks.importFile, { path });
+      const pkg = yield* shown(quark, deck);
+      const slide = presentationInfo(pkg).slides[1]?.sldId ?? "";
+      const before = heldBy(pkg, slide);
+      expect(before.parts.map(([kind]) => kind)).toEqual(["comments", "control"]);
+      const issues = yield* issuesOf(quark, deck);
+      const { forward, back } = deleteSteps(pkg, [slide]);
+      yield* quark.call(Decks.edit, { deck, changeId: "gone", edits: forward });
+      yield* quark.call(Decks.edit, { deck, changeId: "back", edits: back });
+      const after = yield* shown(quark, deck);
+      expect(heldBy(after, slide)).toEqual(before);
+      expect(slideMark(after, slide)).toBe(slideMark(pkg, slide));
+      expect(yield* issuesOf(quark, deck)).toEqual(issues);
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "slides that link to each other are deleted together, come back linked, and Redo takes them away again; one changed since keeps them all",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const path = yield* withFiles("hyperlinks.pptx", yield* scratch, {
+        // Slide 1 links to slide 3 already; now slide 3 to slide 1 too.
+        "ppt/slides/_rels/slide3.xml.rels": related("rIdBack", `${RELS}/slide`, "slide1.xml"),
+        "ppt/slides/slide3.xml": (xml) =>
+          xml.replace(
+            /<a:rPr([^>]*)><\/a:rPr>/,
+            '<a:rPr$1><a:hlinkClick r:id="rIdBack" action="ppaction://hlinksldjump"/></a:rPr>',
+          ),
+      });
+      const { id: deck } = yield* quark.call(Decks.importFile, { path });
+      const before = yield* shown(quark, deck);
+      const order = (pkg: typeof before) => presentationInfo(pkg).slides.map(({ sldId }) => sldId);
+      const [a = "", b = "", c = ""] = order(before);
+      const linkOf = (pkg: typeof before, slide: string) =>
+        relationshipsOf(pkg, partOf(pkg, slide)).find(({ type }) => type.endsWith("/slide"))
+          ?.target;
+      const { forward, back } = deleteSteps(before, [a, c]);
+      const send = (changeId: string, edits: typeof forward) =>
+        quark.call(Decks.edit, { deck, changeId, edits });
+      const issues = yield* issuesOf(quark, deck);
+      for (const round of ["1", "2"]) {
+        yield* send(`gone ${round}`, forward);
+        expect(order(yield* shown(quark, deck))).toEqual([b]);
+        yield* send(`back ${round}`, back);
+        const after = yield* shown(quark, deck);
+        expect(order(after)).toEqual([a, b, c]);
+        expect([a, c].map((id) => slideMark(after, id))).toEqual(
+          [a, c].map((id) => slideMark(before, id)),
+        );
+        expect([linkOf(after, a), linkOf(after, c)]).toEqual([partOf(after, c), partOf(after, a)]);
+        expect(yield* issuesOf(quark, deck)).toEqual(issues);
+      }
+      yield* edit(quark, deck, [
+        { op: "getSlide", key: { id: c } },
+        { op: "setSlideNotes", slide: { result: 0 }, text: "Changed since" },
+      ]);
+      const refused = yield* send("gone 3", forward).pipe(Effect.flip);
+      expect(refused).toMatchObject({ code: "EDIT_UNKEPT", why: "changed" });
+      expect(order(yield* shown(quark, deck))).toEqual([a, b, c]);
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "Undo brings back what a deletion took, in its place and section, without a slide an agent deleted first, and slides of two deletions sent at once in order",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const { id: deck } = yield* quark.call(Decks.importFile, {
+        path: fixture("slide-structure.pptx"),
+      });
+      const before = yield* shown(quark, deck);
+      const order = Effect.map(shown(quark, deck), (pkg) =>
+        presentationInfo(pkg).slides.map(({ sldId }) => sldId),
+      );
+      const all = yield* order;
+      const [a = "", b = "", c = "", d = ""] = all;
+      const send = (changeId: string, edits: ReturnType<typeof deleteSteps>["back"]) =>
+        quark.call(Decks.edit, { deck, changeId, edits });
+
+      // The first slide of the second section, by itself.
+      const alone = deleteSteps(before, [c]);
+      yield* send("c gone", alone.forward);
+      yield* send("c back", alone.back);
+      expect(deckSections(yield* shown(quark, deck))).toEqual(deckSections(before));
+
+      // Two deletions, their slides back in one change.
+      const both = deleteSteps(before, [a, c]);
+      yield* send("a and c gone", both.forward);
+      yield* send("b gone", deleteSteps(before, [b]).forward);
+      expect(yield* order).toEqual([d]);
+      yield* send("all back", deleteSteps(before, [a, b, c]).back);
+      expect(yield* order).toEqual(all);
+      expect(deckSections(yield* shown(quark, deck))).toEqual(deckSections(before));
+
+      // An agent deletes one of the two first: the other comes back, where it was.
+      const { forward, back } = deleteSteps(before, [b, c]);
+      yield* edit(quark, deck, [
+        { op: "getSlide", key: { id: b } },
+        { op: "deleteSlide", slide: { result: 0 } },
+      ]);
+      yield* send("c gone, b not there", forward);
+      expect(yield* order).toEqual([a, d]);
+      yield* send("c back, b not", back);
+      expect(yield* order).toEqual([a, c, d]);
+      expect(slideMark(yield* shown(quark, deck), c)).toBe(slideMark(before, c));
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "an Undo that can't bring a slide back, or has none of them left, is refused as lost and changes nothing",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      // Slide 2's comments don't read, so they can't be copied.
+      const path = yield* withFiles("hyperlinks.pptx", yield* scratch, {
+        "[Content_Types].xml": (xml) =>
+          xml.replace(
+            "</Types>",
+            '<Override PartName="/ppt/comments/comment1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.comments+xml"/></Types>',
+          ),
+        "ppt/slides/_rels/slide2.xml.rels": related(
+          "rIdC",
+          `${RELS}/comments`,
+          "../comments/comment1.xml",
+        ),
+        "ppt/comments/comment1.xml": () => "not XML",
+      });
+      const { id: deck } = yield* quark.call(Decks.importFile, { path });
+      const before = yield* shown(quark, deck);
+      const [a = "", b = "", c = ""] = presentationInfo(before).slides.map(({ sldId }) => sldId);
+      const file = Effect.sync(() =>
+        readFileSync(join(quark.dataDir, "decks", deck, "deck.pptx")).toString("base64"),
+      );
+      const { forward, back } = deleteSteps(before, [a, b]);
+      yield* quark.call(Decks.edit, { deck, changeId: "gone", edits: forward });
+      const without = yield* file;
+      const undo = (changeId: string, edits: typeof back) =>
+        quark.call(Decks.edit, { deck, changeId, edits });
+      const lost = { code: "EDIT_UNKEPT", why: "lost" };
+      expect(yield* undo("back", back).pipe(Effect.flip)).toMatchObject(lost);
+      expect((yield* file) === without).toBe(true);
+
+      // The one that can still does, by itself.
+      yield* undo("a back", [{ kind: "restore", slide: a, at: 0 }]);
+      const after = presentationInfo(yield* shown(quark, deck)).slides.map(({ sldId }) => sldId);
+      expect(after).toEqual([a, c]);
+
+      // Slides starts again: what it kept is gone.
+      yield* quark.call(Decks.edit, {
+        deck,
+        changeId: "a gone",
+        edits: [{ kind: "delete", slide: a }],
+      });
+      yield* quark.restart;
+      const restarted = yield* file;
+      expect(yield* undo("back again", back).pipe(Effect.flip)).toMatchObject(lost);
+      expect((yield* file) === restarted).toBe(true);
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
 const engineDeck = (name: string) => join(import.meta.dirname, `../engine/fixtures/${name}.pptx`);
 
 /** Every part `id` of `part` leads to, whole: its kind and bytes, then what those lead to. */
@@ -446,7 +1111,10 @@ const idIn = (el: unknown) =>
   /"local":"id","prefix":"r","value":"([^"]+)"/.exec(JSON.stringify(el))?.[1] ?? "";
 
 /** A window's editor on `deck`, whose edits go to the backend and come back as its commits. */
-const windowOn = Effect.fn(function* (quark: Effect.Success<ReturnType<typeof yes>>, deck: string) {
+const chartWindowOn = Effect.fn(function* (
+  quark: Effect.Success<ReturnType<typeof yes>>,
+  deck: string,
+) {
   const live = yield* quark.follow(Decks.deck, { deck });
   const { epoch, path } = yield* quark.call(Decks.source, { deck });
   const bytes = new Uint8Array(readFileSync(path));
@@ -499,7 +1167,7 @@ it.effect(
     Effect.gen(function* () {
       const quark = yield* yes();
       const { id: deck } = yield* quark.call(Decks.importFile, { path: engineDeck("chart-data") });
-      const { editor, replica, saved } = yield* windowOn(quark, deck);
+      const { editor, replica, saved } = yield* chartWindowOn(quark, deck);
       const part = presentationInfo(replica.shown).slides[0]?.partName ?? "";
       const charts = (pkg: PptxPackage) =>
         thingsOf(pkg, part)
@@ -557,7 +1225,7 @@ it.effect(
     Effect.gen(function* () {
       const quark = yield* yes();
       const { id: deck } = yield* quark.call(Decks.importFile, { path: engineDeck("hyperlinks") });
-      const { editor, replica, saved } = yield* windowOn(quark, deck);
+      const { editor, replica, saved } = yield* chartWindowOn(quark, deck);
       const part = presentationInfo(replica.shown).slides[0]?.partName ?? "";
       const linked = thingsOf(replica.shown, part).find((each) => idIn(each.el));
       if (!linked || !editor.session) throw new Error("a link");
@@ -610,7 +1278,7 @@ it.effect(
       const path = join(yield* scratch, "books.pptx");
       yield* Effect.promise(() => writeFile(path, zipSync(files)));
       const { id: deck } = yield* quark.call(Decks.importFile, { path });
-      const { editor, replica, saved } = yield* windowOn(quark, deck);
+      const { editor, replica, saved } = yield* chartWindowOn(quark, deck);
       for (const { partName } of presentationInfo(replica.shown).slides) {
         const frames = (pkg: PptxPackage) =>
           thingsOf(pkg, partName).filter((each) => each.el.local === "graphicFrame");

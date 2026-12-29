@@ -12,8 +12,10 @@ import {
   elements,
   NS,
   presentationInfo,
+  specOf,
   xmlPartOf,
   type Element,
+  type PptxPackage,
 } from '../../store/index.ts';
 import { CommandRefusal, type OpBatch } from './op-batch.ts';
 import {
@@ -31,6 +33,7 @@ import { editable } from './slide-structure.ts';
 import {
   COMMENTS,
   commentTree,
+  modernAuthors,
   modernText,
   findCommentAuthor,
   modernKeyParts,
@@ -64,16 +67,7 @@ export function modernAuthorId(
 ): string {
   const known = findCommentAuthor(batch.pkg, 'modern', author);
   if (known) return known;
-  let part = presentationTarget(batch.pkg, COMMENTS.modernAuthorsRel);
-  if (!part) {
-    part = freeName(batch, '/ppt/authors.xml', '/ppt/authors', '.xml');
-    batch.push({ op: 'addPart', part, xml: `${XML_DECL}<p188:authorLst ${DECLS}/>` });
-    addOverride(batch, part, COMMENTS.modernAuthorsType);
-    const presentation = presentationInfo(batch.pkg).presentationPart;
-    addRelationship(batch, presentation, COMMENTS.modernAuthorsRel, part);
-  }
-  const list = editable(batch, part)?.root;
-  if (!is(list, 'authorLst')) throw new CommandRefusal('errors.malformed', 'authors');
+  const { part, list } = authorList(batch);
   const id = newGuid();
   const name = xmlAttr(author.name, 'author');
   // Attributes in name order, as a collaboration room writes back a part kept as bytes.
@@ -88,6 +82,41 @@ export function modernAuthorId(
     ),
   });
   return id;
+}
+
+/** Add the authors of `source` that this presentation lacks, each as it is there, by its id. */
+export function bringModernAuthors(batch: OpBatch, source: PptxPackage): void {
+  const known = modernAuthors(batch.pkg);
+  const from = commentTree(source, presentationTarget(source, COMMENTS.modernAuthorsRel))?.root;
+  const lost = elements(from).filter(
+    (a) => is(a, 'author') && !known.has(attr(a, 'id')?.toUpperCase() ?? '')
+  );
+  if (lost.length === 0) return;
+  const { part, list } = authorList(batch);
+  lost.forEach((a, i) =>
+    batch.push({
+      op: 'insertNode',
+      part,
+      parent: list.id,
+      index: list.children.length + i,
+      spec: specOf(a),
+    })
+  );
+}
+
+/** The presentation's threaded author list, created when it has none. */
+function authorList(batch: OpBatch): { part: string; list: Element } {
+  let part = presentationTarget(batch.pkg, COMMENTS.modernAuthorsRel);
+  if (!part) {
+    part = freeName(batch, '/ppt/authors.xml', '/ppt/authors', '.xml');
+    batch.push({ op: 'addPart', part, xml: `${XML_DECL}<p188:authorLst ${DECLS}/>` });
+    addOverride(batch, part, COMMENTS.modernAuthorsType);
+    const presentation = presentationInfo(batch.pkg).presentationPart;
+    addRelationship(batch, presentation, COMMENTS.modernAuthorsRel, part);
+  }
+  const list = editable(batch, part)?.root;
+  if (!is(list, 'authorLst')) throw new CommandRefusal('errors.malformed', 'authors');
+  return { part, list };
 }
 
 /** The slide's `p14:creationId`, added when the slide has none: the moniker names it. */

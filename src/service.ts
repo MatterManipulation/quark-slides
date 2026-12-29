@@ -63,6 +63,9 @@ import {
 
 /** How long a call that reads or writes a whole deck may take. */
 const DECK_WORK = "2 minutes";
+/** The most edits one gesture sends. The time and memory to apply them grow with the square of
+ * how many: moving 1,000 things takes a second, moving 3,000 a quarter of a minute. */
+const GESTURE_MOST = 1000;
 
 const path = Schema.String.check(Schema.isMinCodePoints(1));
 const deckId = { deck: Schema.String };
@@ -92,16 +95,20 @@ export const Decks = defineService("decks", {
     errors: [DeckNotFound],
     timeout: DECK_WORK,
   },
-  /** The person's edits, in order, as one change: the first that can't keep refuses the
-   * rest of the batch, the ones before it staying. A `changeId` sent again (its answer was
-   * lost) changes nothing and answers as the first time did. */
+  /** The person's edits, in order, as one change. One of a thing that can't keep refuses itself
+   * alone, one of a slide the rest of the batch too; the others stay. A `changeId` sent again (its answer was
+   * lost) changes nothing and answers as the first time did. Kept or refused, it answers where
+   * the deck is, whose feed then has all it kept. */
   edit: {
     input: {
       ...deckId,
       changeId: Schema.String.check(Schema.isMinCodePoints(1), Schema.isMaxCodePoints(128)),
-      edits: Schema.Array(PersonEdit).check(Schema.isMinLength(1), Schema.isMaxLength(500)),
+      edits: Schema.Array(PersonEdit).check(
+        Schema.isMinLength(1),
+        Schema.isMaxLength(GESTURE_MOST),
+      ),
     },
-    output: Schema.Struct({ revision: Schema.Int }),
+    output: Schema.Struct({ epoch: Schema.String, revision: Schema.Int }),
     errors: [DeckNotFound, EditUnkept],
     timeout: DECK_WORK,
   },
@@ -115,6 +122,14 @@ export const Decks = defineService("decks", {
   version: {
     input: { ...deckId, version: VersionNumber },
     output: Schema.Struct({ path: Schema.String }),
+    errors: [DeckNotFound, VersionNotFound],
+    timeout: DECK_WORK,
+  },
+  /** A kept version's slide marks by slide id (`slideMarks`), which a window compares its own
+   * slides' with: far less than the version's file. */
+  versionMarks: {
+    input: { ...deckId, version: VersionNumber },
+    output: Schema.Record(Schema.String, Schema.String),
     errors: [DeckNotFound, VersionNotFound],
     timeout: DECK_WORK,
   },

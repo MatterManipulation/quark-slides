@@ -17,6 +17,8 @@ export type DeckOpening =
   | {
       readonly kind: "ready";
       readonly open: OpenDeck;
+      /** The backend's last change, which `open` follows once its pictures are fetched. */
+      readonly latest: string;
       readonly show?: { readonly slide: string; readonly id: string };
     };
 
@@ -24,7 +26,8 @@ let faces: readonly FontSource[] | undefined;
 let facesProblem: string | undefined;
 
 /** The deck `deck` open in this window, following the backend, until the window leaves it.
- * It opens again from the deck's source when the backend's store opened again (a new epoch). */
+ * When the backend's store opened again (a new epoch), the editor goes on from the bytes it
+ * opened, so the person keeps their place; where it can't, the deck opens anew. */
 export function useOpenDeck(
   client: Pick<QuarkClient, "fileUrl">,
   deck: string,
@@ -36,7 +39,10 @@ export function useOpenDeck(
   const source = useRead(Decks.source, { deck });
   const send = useLastingCall(Decks.edit);
   const [ready, setReady] = useState(faces !== undefined);
-  const [open, setOpen] = useState<OpenDeck>();
+  const [opened, setOpen] = useState<OpenDeck>();
+  const open = opened?.deck === deck && opened.on === on ? opened : undefined;
+  /** The bytes of a new epoch, until the open deck goes on from them. */
+  const [next, setNext] = useState<{ readonly epoch: string; readonly bytes: Uint8Array }>();
   const [problem, setProblem] = useState<string | undefined>(facesProblem);
   const [unread, setUnread] = useState<string>();
   const got = useRef(new Map<string, string>());
@@ -63,8 +69,9 @@ export function useOpenDeck(
     live.kind === "ready" ? live.value : live.kind === "loading" ? live.last : undefined;
   const file = source.kind === "ready" ? source.value : undefined;
   const epoch = value?.epoch;
-  // The source answers the store it opened; a feed of another store reads it anew.
-  const stale = file !== undefined && epoch !== undefined && file.epoch !== epoch;
+  // The source answers the store it opened; a feed of a later store reads it anew. One ahead of
+  // the feed waits for it.
+  const stale = file !== undefined && epoch !== undefined && file.epoch < epoch;
   const again = useEffectEvent(() => source.again());
   useEffect(() => {
     if (stale) again();
@@ -73,46 +80,57 @@ export function useOpenDeck(
   const start = useEffectEvent(() => startSlide);
   const fileUrl = useEffectEvent((path: string) => client.fileUrl(path));
   const fetched = useEffectEvent((path: string) => deckBytes({ fileUrl }, path));
+  const isOpen = useEffectEvent(() => open !== undefined);
   useEffect(() => {
-    if (!ready || !faces || !file || stale || epoch === undefined) return;
+    if (!ready || !faces || !file || file.epoch !== epoch) return;
     let live = true;
-    let made: OpenDeck | undefined;
     setUnread(undefined);
     got.current = new Map();
-    void fetched(file.path).then(
-      (bytes) => {
+    void fetched(file.path)
+      .then((bytes) => {
         if (!live || !faces) return;
-        made = new OpenDeck({ deck, on, epoch: file.epoch, bytes, faces, send });
+        if (isOpen()) return setNext({ epoch: file.epoch, bytes });
+        const made = new OpenDeck({ deck, on, epoch: file.epoch, bytes, faces, send });
         setOpen(made);
         void made.open(start());
-      },
-      (error: unknown) => {
+      })
+      .catch((error: unknown) => {
         if (live) setUnread(error instanceof DeckFileFailed ? error.message : String(error));
-      },
-    );
+      });
     return () => {
       live = false;
-      if (!made) return;
-      made.destroy();
-      const gone = made;
-      setOpen((now) => (now === gone ? undefined : now));
     };
-  }, [ready, file, stale, epoch, deck, on, send]);
+  }, [ready, file, epoch, deck, on, send]);
+  useEffect(() => () => opened?.destroy(), [opened]);
 
   // What follows on: the pictures a change names as files come first, then it is replayed.
   const followed = useEffectEvent(
-    (now: OpenDeck, changes: Awaited<ReturnType<typeof withFiles>>, of: typeof value) => {
-      if (!of || now.follow({ ...of, changes })) return;
+    (
+      now: OpenDeck,
+      changes: Awaited<ReturnType<typeof withFiles>>,
+      of: typeof value,
+      bytes: Uint8Array | undefined,
+    ) => {
+      // The deck took an edit since `of`: what the feed brings next has it.
+      if (!of || !now.replica.caughtUp(of)) return;
+      if (bytes) setNext(undefined);
+      if (now.follow({ ...of, changes }, bytes)) return;
+      setOpen(undefined);
       source.again();
     },
   );
   useEffect(() => {
     if (!open || !value) return;
     open.send = send;
+    // Another epoch's changes wait for the bytes they are of.
+    const bytes =
+      open.epoch !== value.epoch && next?.epoch === value.epoch ? next.bytes : undefined;
+    if (open.epoch !== value.epoch && !bytes) return;
     let live = true;
-    void withFiles({ fileUrl }, value.changes, open.replica.revision, got.current).then(
+    const from = bytes ? 0 : open.replica.revision;
+    void withFiles({ fileUrl }, value.changes, from, got.current).then(
       (changes) => {
-        if (live) followed(open, changes, value);
+        if (live) followed(open, changes, value, bytes);
       },
       (error: unknown) => {
         if (live) setUnread(error instanceof DeckFileFailed ? error.message : String(error));
@@ -121,7 +139,7 @@ export function useOpenDeck(
     return () => {
       live = false;
     };
-  }, [open, value, send]);
+  }, [open, value, next, send]);
 
   if (problem)
     return {
@@ -131,8 +149,13 @@ export function useOpenDeck(
   if (unread) return { kind: "failed", problem: { message: unread } };
   if (live.kind === "failed") return { kind: "failed", problem: live.problem };
   if (source.kind === "failed") return { kind: "failed", problem: source.problem };
-  if (!open || open.epoch !== epoch) return { kind: "opening" };
-  return { kind: "ready", open, ...(value?.show ? { show: value.show } : {}) };
+  if (!open) return { kind: "opening" };
+  return {
+    kind: "ready",
+    open,
+    latest: value ? `${value.epoch} ${value.revision}` : "",
+    ...(value?.show ? { show: value.show } : {}),
+  };
 }
 
 /** The editor's snapshot, live. */
@@ -143,11 +166,11 @@ export function useSnapshot(open: OpenDeck): EditorSnapshot {
   );
 }
 
-/** The replica's revision, live: moves when the backend's commits land. */
+/** The replica's epoch and revision, live: moves when the backend's commits land. */
 export function useReplica(open: OpenDeck) {
   return useSyncExternalStore(
     (listener) => open.replica.subscribe(listener),
-    () => open.replica.revision,
+    () => `${open.replica.epoch} ${open.replica.revision}`,
   );
 }
 

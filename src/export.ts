@@ -1,10 +1,11 @@
 // A deck written out: as a `.pptx`, its file as it is, which is also kept as a version; or as
 // pictures of its slides, PNGs the page draws as it draws a look.
-import { copyFile, mkdir, stat, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { copyFile, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import * as Effect from "effect/Effect";
 import { presentationInfo } from "../engine/core/src/store/index.ts";
-import { deckFile, keepPictures, keepVersion, liveOf, mediaFolder, type Open } from "./decks.js";
+import { deckFile, keepPictures, keepVersion, liveOf, type Open } from "./decks.js";
 import { diskPath } from "./disk-path.js";
 import { ExportUnfit, FileExists, FileUnwritable, SlideNotFound } from "./errors.js";
 import { SlidesLibrary } from "./library.js";
@@ -83,27 +84,19 @@ export const exportPictures = Effect.fn(function* <E = never, R = never>(
         : "Without a slide, give a folder for every slide's picture; with one, a .png file.",
     });
   const { serial, measurer, folder } = yield* SlidesLibrary;
-  const slides = yield* serial(
-    Effect.gen(function* () {
-      const live = yield* liveOf(open, deck);
-      const order = presentationInfo(live.store.package).slides;
-      const picked = one ? order.findIndex((slide) => slide.sldId === to.slide) : -1;
-      if (one && picked < 0) return yield* new SlideNotFound({ slide: to.slide ?? "" });
-      const indices = one ? [picked] : order.map((_, at) => at);
-      const width = String(order.length).length;
-      const drawn = [];
-      for (const at of indices) {
-        const svg = slideSvg(live.store.package, at, yield* measurer, mediaFolder(folder(deck.id)));
-        if (!svg) return yield* new SlideNotFound({ slide: order[at]?.sldId ?? "" });
-        yield* keepPictures(svg.files);
-        const file = one
-          ? path
-          : join(path, `${String(at + 1).padStart(Math.max(2, width), "0")}.png`);
-        drawn.push({ file, svg });
-      }
-      return drawn;
-    }),
-  );
+  // A package never changes, so this stays the deck as it was when asked, and its slides are
+  // drawn outside the lane, one at a time, while the other calls go on.
+  const pkg = yield* serial(Effect.map(liveOf(open, deck), (live) => live.store.package));
+  const order = presentationInfo(pkg).slides;
+  const picked = one ? order.findIndex((slide) => slide.sldId === to.slide) : -1;
+  if (one && picked < 0) return yield* new SlideNotFound({ slide: to.slide ?? "" });
+  const digits = Math.max(2, String(order.length).length);
+  const slides = one
+    ? [{ at: picked, file: path }]
+    : order.map((_, at) => ({
+        at,
+        file: join(path, `${String(at + 1).padStart(digits, "0")}.png`),
+      }));
   const kind = yield* isThere(path);
   if (!one && kind === "file")
     return yield* new ExportUnfit({ need: `${path} is a file: give a folder.` });
@@ -116,15 +109,23 @@ export const exportPictures = Effect.fn(function* <E = never, R = never>(
       try: () => mkdir(path, { recursive: true }),
       catch: (cause) => new FileUnwritable({ path, cause }),
     });
+  // Large pictures wait for the page in a folder of this export's own: the deck's goes with the
+  // deck, and is emptied when its store opens again.
+  const media = folder(`export-${randomUUID()}`);
   let bytes = 0;
-  for (const { file, svg } of slides) {
-    const { files: _written, ...ask } = svg;
-    const picture = yield* pages.draw(ask);
-    yield* Effect.tryPromise({
-      try: () => writeFile(file, picture),
-      catch: (cause) => new FileUnwritable({ path: file, cause }),
-    });
-    bytes += picture.byteLength;
-  }
+  yield* Effect.gen(function* () {
+    for (const { at, file } of slides) {
+      const svg = slideSvg(pkg, at, yield* measurer, media);
+      if (!svg) return yield* new SlideNotFound({ slide: order[at]?.sldId ?? "" });
+      const { files, ...ask } = svg;
+      yield* keepPictures(files);
+      const picture = yield* pages.draw(ask);
+      yield* Effect.tryPromise({
+        try: () => writeFile(file, picture),
+        catch: (cause) => new FileUnwritable({ path: file, cause }),
+      });
+      bytes += picture.byteLength;
+    }
+  }).pipe(Effect.ensuring(Effect.promise(() => rm(media, { recursive: true, force: true }))));
   return { pictures: slides.length, bytes };
 });
