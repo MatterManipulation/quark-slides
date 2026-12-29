@@ -6,6 +6,7 @@
 - A change to a deck saves much faster, most of all with many photos, and holds up your other decks far less: only what changed is written anew. A deck with a very large blank picture opens again after a change; before, it could be lost.
 - Slides starts at once however many decks it keeps, where a few hundred large ones used to keep it from opening. Ctrl+K catches up in the background: a second or two after a start, and about a second after you stop changing a deck. An agent's list of decks no longer opens each one.
 - Slides takes much less memory with many decks: the page of decks no longer opens each one for its cover, which is kept beside the deck and drawn again only when the deck or Slides changes.
+- An open deck stays light however long you work on it: each edit sends its windows only what changed, where it sent every earlier edit again. It matters most on a phone or another computer.
 
 ## 0.1.0
 
