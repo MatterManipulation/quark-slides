@@ -9,6 +9,7 @@
 - An open deck stays light however long you work on it: each edit sends its windows only what changed, where it sent every earlier edit again. It matters most on a phone or another computer.
 - A deck opens with half the download, and a new version of it downloads next to nothing: the dots on the slides changed since the last version no longer fetch that version's whole file, which a deck of photos on a phone or another computer waited for.
 - Presenting a deck of photos, or comparing its versions, no longer takes more memory each time. A save that fails leaves no unfinished file beside the deck.
+- In a long session, a deck no longer goes back to “Opening…” now and then as you work: your place in the text, what you selected, the slide you're on and your Undo stay.
 
 ## 0.1.0
 

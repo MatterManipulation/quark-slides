@@ -92,16 +92,17 @@ export const Decks = defineService("decks", {
     errors: [DeckNotFound],
     timeout: DECK_WORK,
   },
-  /** The person's edits, in order, as one change: the first that can't keep refuses the
-   * rest of the batch, the ones before it staying. A `changeId` sent again (its answer was
-   * lost) changes nothing and answers as the first time did. */
+  /** The person's edits, in order, as one change. One of a thing that can't keep refuses itself
+   * alone, one of a slide the rest of the batch too; the others stay. A `changeId` sent again (its answer was
+   * lost) changes nothing and answers as the first time did. Kept or refused, it answers where
+   * the deck is, whose feed then has all it kept. */
   edit: {
     input: {
       ...deckId,
       changeId: Schema.String.check(Schema.isMinCodePoints(1), Schema.isMaxCodePoints(128)),
       edits: Schema.Array(PersonEdit).check(Schema.isMinLength(1), Schema.isMaxLength(500)),
     },
-    output: Schema.Struct({ revision: Schema.Int }),
+    output: Schema.Struct({ epoch: Schema.String, revision: Schema.Int }),
     errors: [DeckNotFound, EditUnkept],
     timeout: DECK_WORK,
   },

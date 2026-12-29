@@ -302,13 +302,21 @@ export const feedOf = Effect.fn(function* (open: Open, deck: string) {
   return made;
 });
 
+let lastEpoch = 0;
+/** Names a store as it opens. Within a run, names sort in the order the stores opened, even if
+ * the clock is set back: a window tells an older store's late answer by it. */
+export const nextEpoch = () => {
+  lastEpoch = Math.max(Date.now(), lastEpoch + 1);
+  return `${lastEpoch}-${randomUUID()}`;
+};
+
 /** The deck open this run, opened from its file the first time. Run in the lane. */
 export const liveOf = Effect.fn(function* (open: Open, deck: DeckRecord) {
   const have = (yield* Ref.get(open.decks)).get(deck.id);
   if (have) return have;
   const { folder } = yield* SlidesLibrary;
   const at = folder(deck.id);
-  const epoch = randomUUID();
+  const epoch = nextEpoch();
   const source = openedFile(at, epoch);
   // The file the store opens is kept as it is for the run: a link to the deck's file (which
   // each commit replaces, never writes into), or a copy where links can't be made. What
@@ -751,9 +759,10 @@ const loadApplied = Effect.fn(function* (open: Open, deckId: string) {
 
 /** Runs a person's change once across retries (`useLastingCall` sends one again when its
  * answer was lost): a `changeId` already applied, in this run or before a restart, applies
- * nothing and answers as it did, so a retry never sets again what an agent changed since.
- * `run` commits the change and answers why it stopped part way, if it did. Runs in the
- * library's lane. */
+ * nothing and answers as it did, so a retry never sets again what an agent changed since. The
+ * answer's `epoch` and `revision` are where the deck is now, which has the change: the store
+ * that took it may be gone. `run` commits the change and answers why it stopped part way, if
+ * it did. Runs in the library's lane. */
 export const commitOnce = Effect.fn(function* <E, R>(
   open: Open,
   deck: DeckRecord,
@@ -763,8 +772,9 @@ export const commitOnce = Effect.fn(function* <E, R>(
   const { folder } = yield* SlidesLibrary;
   const history = yield* loadApplied(open, deck.id);
   const previous = history.find((each) => each.changeId === changeId);
-  if (previous) return previous;
   const live = yield* liveOf(open, deck);
+  const { epoch } = live;
+  if (previous) return { ...previous, epoch, revision: live.store.revision };
   const unkept = yield* run(live);
   const entry: AppliedChange = {
     changeId,
@@ -775,7 +785,7 @@ export const commitOnce = Effect.fn(function* <E, R>(
   const encoded = yield* Schema.encodeEffect(AppliedChangesJson)(next).pipe(Effect.orDie);
   yield* writeWhole(appliedFile(folder(deck.id)), Buffer.from(encoded, "utf8"));
   yield* Ref.update(open.applied, (all) => new Map(all).set(deck.id, next));
-  return entry;
+  return { ...entry, epoch };
 });
 
 /** The path of a deck's `.pptx` (or a kept version's `v<n>.pptx`) inside `dataDir`, so
