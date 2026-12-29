@@ -326,6 +326,14 @@ export const liveOf = Effect.fn(function* (open: Open, deck: DeckRecord) {
   return live;
 });
 
+/** How many slides `deck` has: its record's count, or the deck's own where the record has none. */
+export const slideCountOf = Effect.fn(function* (open: Open, deck: DeckRecord) {
+  if (deck.slideCount !== undefined) return deck.slideCount;
+  const { serial } = yield* SlidesLibrary;
+  const live = yield* serial(liveOf(open, deck));
+  return presentationInfo(live.store.package).slides.length;
+});
+
 /** Tells any open window of `deck` to move to `slide`, each call with a fresh id so even a
  * repeated ask for the same slide moves back there. */
 export const showSlide = Effect.fn(function* (open: Open, deck: string, slide: string) {
