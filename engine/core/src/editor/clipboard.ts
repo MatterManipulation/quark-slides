@@ -209,7 +209,7 @@ function descendant(el: Element, ns: string, local: string, depth = 0): Element 
 }
 
 /** The slide relationship that names the saved drawing of the diagram whose data is `part`. */
-function diagramDrawingId(pkg: PptxPackage, part: string): string | undefined {
+export function diagramDrawingId(pkg: PptxPackage, part: string): string | undefined {
   const root = treeOf(pkg, part)?.root;
   const ext = root && descendant(root, DSP, 'dataModelExt');
   return ext ? attr(ext, 'relId') : undefined;
@@ -337,41 +337,6 @@ export function copySelection(
   }
 }
 
-/** Adds to `ids` the slide's relationship to each diagram's saved drawing, which the data names. */
-function addDrawings(
-  pkg: PptxPackage,
-  rels: ReadonlyMap<string, Relationship>,
-  ids: Set<string>
-): void {
-  for (const id of [...ids]) {
-    const rel = rels.get(id);
-    if (rel?.type !== `${R}diagramData` || !rel.target) continue;
-    const drawing = diagramDrawingId(pkg, rel.target);
-    if (drawing) ids.add(drawing);
-  }
-}
-
-/**
- * The relationships of `slidePart` that `ids` name, each with the parts it leads to, as a copy
- * carries them. One that can't travel comes without bytes, and `placeCarried` refuses it.
- */
-export function carriedRelationships(
-  pkg: PptxPackage,
-  slidePart: string,
-  ids: ReadonlySet<string>
-): ClipboardRelationship[] {
-  const rels = new Map(relationshipsOf(pkg, slidePart).map((r) => [r.id, r]));
-  const all = new Set(ids);
-  addDrawings(pkg, rels, all);
-  const carrier = new Carrier(pkg);
-  return [...all].flatMap((id) => {
-    const rel = rels.get(id);
-    if (!rel) return [];
-    const bare = { id, type: rel.type, part: rel.target ?? '', contentType: '', base64: '' };
-    return [carrier.carry(rel, false) ?? bare];
-  });
-}
-
 /**
  * Serialize shapes of one slide. Each entry is a shape, or the forms to try in order (an
  * `mc:AlternateContent`, then its drawn copy alone). A shape whose chart, diagram, or embedded
@@ -393,7 +358,14 @@ export function copyShapes(
     const strict = isAlternateContent(shape);
     const pending: ClipboardRelationship[] = [];
     const ids = relIds(shape, new Set());
-    addDrawings(pkg, rels, ids);
+    // A diagram's saved drawing is a relationship of the slide that its data part names.
+    for (const id of [...ids]) {
+      const rel = rels.get(id);
+      if (rel?.type === `${R}diagramData` && rel.target) {
+        const drawing = diagramDrawingId(pkg, rel.target);
+        if (drawing) ids.add(drawing);
+      }
+    }
     const before = { bytes: carrier.bytes, parts: carrier.parts };
     let ok = true;
     for (const id of ids) {
@@ -524,7 +496,7 @@ export function sanitizeNode(v: unknown, depth: number, budget: { n: number }): 
   };
 }
 
-interface CarriedPart {
+export interface CarriedPart {
   readonly id: string;
   readonly type: string;
   readonly extension: string;
@@ -709,7 +681,7 @@ const sameBytes = (a: Uint8Array, b: Uint8Array): boolean =>
   a.length === b.length && a.every((x, i) => x === b[i]);
 
 /** The existing part with these bytes, or a new media part. */
-function partFor(batch: OpBatch, rel: CarriedPart): string {
+export function partFor(batch: OpBatch, rel: CarriedPart): string {
   const named = batch.pkg.parts.get(rel.part);
   if (named?.kind === 'binary' && sameBytes(named.bytes, rel.bytes)) return rel.part;
   for (const [name, part] of batch.pkg.parts)
@@ -732,7 +704,7 @@ function partFor(batch: OpBatch, rel: CarriedPart): string {
  * relationship of its saved drawing. A drawing that did not come along leaves the id empty, so
  * the diagram never shows the drawing of another diagram.
  */
-function withDrawingId(
+export function withDrawingId(
   name: string,
   bytes: Uint8Array,
   slideIds: ReadonlyMap<string, string>
@@ -800,51 +772,6 @@ function addGraph(
 }
 
 /**
- * Give slide `part` the relationships `rels` and the parts they lead to. Returns the new ids by
- * the ids they came with. A link to a slide is kept only in the same presentation.
- */
-function placeRelationships(
-  batch: OpBatch,
-  part: string,
-  rels: readonly CleanRelationship[],
-  sameDocument: boolean
-): Map<string, string> {
-  const existing = relationshipsOf(batch.pkg, part);
-  const reuse = (type: string, target: string): string =>
-    existing.find((r) => !r.external && r.target === target && r.type === type)?.id ??
-    addRelationship(batch, part, type, target);
-  const slides = new Set(presentationInfo(batch.pkg).slides.map((s) => s.partName));
-  const map = new Map<string, string>();
-  // A diagram's data part names the slide relationship of its drawing: the data comes last.
-  const data = (r: CleanRelationship): number => (r.type === `${R}diagramData` ? 1 : 0);
-  for (const rel of [...rels].sort((a, b) => data(a) - data(b))) {
-    if (rel.kind === 'media') map.set(rel.id, reuse(rel.type, partFor(batch, rel)));
-    else if (rel.kind === 'graph')
-      map.set(rel.id, addRelationship(batch, part, rel.type, addGraph(batch, rel, map)));
-    else if (rel.kind === 'link')
-      map.set(rel.id, addExternalRelationship(batch, part, REL.hyperlink, rel.href));
-    else if (sameDocument && slides.has(rel.part)) map.set(rel.id, reuse(REL.slide, rel.part));
-  }
-  return map;
-}
-
-/**
- * Give slide `part` what `carriedRelationships` took from the same presentation, checked as a
- * paste is. Returns the new ids, or null when one of them can't be placed.
- */
-export function placeCarried(
-  batch: OpBatch,
-  part: string,
-  carried: readonly ClipboardRelationship[]
-): Map<string, string> | null {
-  const budget = { bytes: 0, parts: 0 };
-  const rels = carried.map((r) => cleanRelationship(r, false, 0, budget));
-  if (!rels.every((r) => !!r)) return null;
-  const map = placeRelationships(batch, part, rels, true);
-  return map.size === carried.length ? map : null;
-}
-
-/**
  * Paste shapes onto a slide's top level. Returns the new shape ids. `offset` is applied to each
  * shape's position (pasting onto the slide the shapes came from). A link to a slide is kept
  * only when the shapes come from the same presentation (`sameDocument`).
@@ -859,7 +786,22 @@ export function pasteShapes(
   const parsed = parsePayload(raw);
   if (!parsed) throw new CommandRefusal('errors.clipboard');
   // Rewire: payload rel id → new rel id on the target slide.
-  const map = placeRelationships(batch, part, parsed.rels, sameDocument);
+  const existing = relationshipsOf(batch.pkg, part);
+  const reuse = (type: string, target: string): string =>
+    existing.find((r) => !r.external && r.target === target && r.type === type)?.id ??
+    addRelationship(batch, part, type, target);
+  const slides = new Set(presentationInfo(batch.pkg).slides.map((s) => s.partName));
+  const map = new Map<string, string>();
+  // A diagram's data part names the slide relationship of its drawing: the data comes last.
+  const data = (r: CleanRelationship): number => (r.type === `${R}diagramData` ? 1 : 0);
+  for (const rel of [...parsed.rels].sort((a, b) => data(a) - data(b))) {
+    if (rel.kind === 'media') map.set(rel.id, reuse(rel.type, partFor(batch, rel)));
+    else if (rel.kind === 'graph')
+      map.set(rel.id, addRelationship(batch, part, rel.type, addGraph(batch, rel, map)));
+    else if (rel.kind === 'link')
+      map.set(rel.id, addExternalRelationship(batch, part, REL.hyperlink, rel.href));
+    else if (sameDocument && slides.has(rel.part)) map.set(rel.id, reuse(REL.slide, rel.part));
+  }
   const rewrite = (spec: NodeSpec): NodeSpec | null => {
     let attrs = spec.attrs ?? [];
     // An empty `r:id` names no relationship: a slide jump (`#next-slide`) keeps it as it is.

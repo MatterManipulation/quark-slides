@@ -3,8 +3,8 @@
 // its own in the data folder (`library.ts`).
 import { GLUON_LIMITS, gluonKey, gluonRefSchema } from "@matter/sdk";
 import * as Schema from "effect/Schema";
-import type { ClipboardRelationship } from "../engine/core/src/contracts/index.ts";
 import { Body, DeckName, given } from "./card-schemas.js";
+import type { Carried } from "./carried.js";
 
 export { Body, DeckName, given };
 
@@ -313,15 +313,15 @@ export type DeckLive = typeof DeckLive.Type;
 
 // The person's edits, as the window sends them (`src/person-edits.ts` applies a thing's).
 const slideId = Schema.String.check(Schema.isMinCodePoints(1), Schema.isMaxCodePoints(64));
-const CarriedSchema: Schema.Codec<ClipboardRelationship> = Schema.Struct({
-  id: name,
-  type: name,
-  part: Schema.String,
-  contentType: Schema.String,
+const CarriedSchema: Schema.Codec<Carried> = Schema.Struct({
   base64: Schema.String,
+  contentType: Schema.String,
+  id: Schema.optionalKey(name),
+  type: Schema.optionalKey(name),
+  part: Schema.optionalKey(Schema.String),
   target: Schema.optionalKey(Schema.String),
   relationships: Schema.optionalKey(
-    Schema.Array(Schema.suspend((): Schema.Codec<ClipboardRelationship> => CarriedSchema)),
+    Schema.Array(Schema.suspend((): Schema.Codec<Carried> => CarriedSchema)),
   ),
 });
 const mediaMap = Schema.Record(Schema.String, CarriedSchema);

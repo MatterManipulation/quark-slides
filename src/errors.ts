@@ -142,16 +142,8 @@ export class ExportUnfit extends CodedError<ExportUnfit>()("EXPORT_UNFIT", {
 }) {}
 
 /** Why the person's edit didn't keep, in a word: its slide or thing gone, a thing someone
- * else changed since (an Undo or Redo), a new thing's id taken, something it names that can't
- * go with it, or a slide gone for good. */
-export const UnkeptWhy = Schema.Literals([
-  "slide-gone",
-  "thing-gone",
-  "changed",
-  "taken",
-  "uncarried",
-  "lost",
-]);
+ * else changed since (an Undo or Redo), a new thing's id taken, or a slide gone for good. */
+export const UnkeptWhy = Schema.Literals(["slide-gone", "thing-gone", "changed", "taken", "lost"]);
 
 export class EditUnkept extends CodedError<EditUnkept>()("EDIT_UNKEPT", {
   fields: { why: UnkeptWhy },
@@ -162,11 +154,9 @@ export class EditUnkept extends CodedError<EditUnkept>()("EDIT_UNKEPT", {
         ? "That slide isn't in the deck anymore."
         : why === "thing-gone"
           ? "That isn't on the slide anymore."
-          : why === "uncarried"
-            ? "That can't be kept whole on this slide, so it wasn't added."
-            : why === "lost"
-              ? "That slide can't come back now: Slides restarted since it was deleted."
-              : "That change didn't keep: something else took its place.",
+          : why === "lost"
+            ? "That slide can't come back now: Slides restarted since it was deleted."
+            : "That change didn't keep: something else took its place.",
 }) {}
 
 export class NoOpenComments extends CodedError<NoOpenComments>()("NO_OPEN_COMMENTS", {

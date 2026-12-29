@@ -541,16 +541,16 @@ it.effect(
         expect(replica.redo()).toBe(true);
         yield* saved;
       }
-      expect(charts(yield* shown(quark, deck)).map(({ holds }) => holds)).toEqual(
-        twice.map(({ holds }) => holds),
-      );
+      const redone = charts(yield* shown(quark, deck));
+      expect(redone.map(({ holds }) => holds)).toEqual(twice.map(({ holds }) => holds));
+      expect(new Set(redone.map((each) => each.part)).size).toBe(redone.length);
       editor.destroy();
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );
 
 it.effect(
-  "links go along with a pasted text, and what can't go along is refused, said",
+  "links go along with a pasted text, which is refused, said, once a slide it leads to is gone",
   () =>
     Effect.gen(function* () {
       const quark = yield* yes();
@@ -568,16 +568,91 @@ it.effect(
         hangingOn(replica.confirmed.package, part, idIn(linked.el)),
       );
 
-      const slide = presentationInfo(pkg).slides[0]?.sldId ?? "";
-      const to = partNow(pkg, { slide, thing: linked.id, aspect: "whole" }) ?? null;
-      const bare = { type: "urn:unknown", part: "/ppt/x.bin", contentType: "", base64: "" };
-      const media = { rId900: { id: "rId900", ...bare } };
-      const add = { kind: "thing" as const, slide, thing: "900", aspect: "whole" as const, at: 0 };
-      const refused = yield* quark
-        .call(Decks.edit, { deck, changeId: "bare", edits: [{ ...add, to, media }] })
-        .pipe(Effect.flip);
-      expect(refused).toMatchObject({ code: "EDIT_UNKEPT", why: "uncarried" });
+      // Someone deletes the slide one of the links leads to before the next paste arrives.
+      const leads = relationshipsOf(pkg, part).filter((rel) => rel.type.endsWith("/slide"));
+      const gone = presentationInfo(pkg).slides.filter((slide) =>
+        leads.some(({ target }) => target === slide.partName),
+      );
+      expect(gone.length).toBeGreaterThan(0);
+      expect(editor.exec({ type: "paste", payload }).ok).toBe(true);
+      const deleted = gone.map(({ sldId }) => ({ kind: "delete" as const, slide: sldId }));
+      yield* quark.call(Decks.edit, { deck, changeId: "gone", edits: deleted });
+      expect(yield* saved.pipe(Effect.flip)).toMatchObject({ code: "EDIT_UNKEPT", why: "taken" });
       expect(thingsOf(yield* shown(quark, deck), part)).toHaveLength(thingsOf(pkg, part).length);
+      editor.destroy();
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "a chart whose workbook is a file elsewhere, or has macros, is duplicated with parts of its own; an older window's picture is kept, and its chart refused",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const files = unzipSync(new Uint8Array(readFileSync(engineDeck("chart-data"))));
+      const change = (name: string, from: RegExp, to: string) => {
+        const text = strFromU8(files[name] ?? new Uint8Array());
+        expect(text).toMatch(from);
+        files[name] = strToU8(text.replace(from, to));
+      };
+      change(
+        "ppt/charts/_rels/chart1.xml.rels",
+        /Target="[^"]*"/,
+        'Target="file:///C:/Books/Sales.xlsx" TargetMode="External"',
+      );
+      change(
+        "[Content_Types].xml",
+        /<\/Types>/,
+        '<Override PartName="/ppt/embeddings/Workbook2.xlsx" ContentType="application/vnd.ms-excel.sheet.macroEnabled.12"/></Types>',
+      );
+      const path = join(yield* scratch, "books.pptx");
+      yield* Effect.promise(() => writeFile(path, zipSync(files)));
+      const { id: deck } = yield* quark.call(Decks.importFile, { path });
+      const { editor, replica, saved } = yield* windowOn(quark, deck);
+      for (const { partName } of presentationInfo(replica.shown).slides) {
+        const frames = (pkg: PptxPackage) =>
+          thingsOf(pkg, partName).filter((each) => each.el.local === "graphicFrame");
+        const [chart] = frames(replica.shown);
+        if (!chart) continue;
+        const index = presentationInfo(replica.shown).slides.findIndex(
+          (slide) => slide.partName === partName,
+        );
+        editor.goToSlide(index);
+        editor.setSelection({ kind: "shapes", nodeIds: [chart.el.id] });
+        expect(editor.exec({ type: "duplicate" }).ok).toBe(true);
+        const pkg = yield* saved;
+        const ids = frames(pkg).map(({ el }) => idIn(el));
+        expect(new Set(ids.map((id) => relTarget(pkg, partName, id))).size).toBe(ids.length);
+        expect(new Set(ids.map((id) => hangingOn(pkg, partName, id).join())).size).toBeLessThan(
+          ids.length,
+        );
+      }
+
+      const pkg = yield* shown(quark, deck);
+      const [{ sldId = "", partName = "" } = {}] = presentationInfo(pkg).slides;
+      const [chart] = thingsOf(pkg, partName).filter((each) => each.el.local === "graphicFrame");
+      const to = partNow(pkg, { slide: sldId, thing: chart?.id ?? "", aspect: "whole" }) ?? null;
+      const named = JSON.parse(JSON.stringify(to).replaceAll(`"${idIn(chart?.el)}"`, '"rId900"'));
+      const older = (thing: string, contentType: string) => ({
+        kind: "thing" as const,
+        slide: sldId,
+        thing,
+        aspect: "whole" as const,
+        at: 0,
+        to: JSON.parse(
+          JSON.stringify(named).replace(`"value":"${chart?.id}"`, `"value":"${thing}"`),
+        ),
+        media: { rId900: { base64: "iVBORw0KGgo=", contentType } },
+      });
+      yield* quark.call(Decks.edit, { deck, changeId: "o1", edits: [older("900", "image/png")] });
+      const refused = yield* quark
+        .call(Decks.edit, {
+          deck,
+          changeId: "o2",
+          edits: [older("901", "application/octet-stream")],
+        })
+        .pipe(Effect.flip);
+      expect(refused).toMatchObject({ code: "EDIT_UNKEPT", why: "taken" });
       editor.destroy();
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
