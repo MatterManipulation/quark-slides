@@ -18,10 +18,12 @@ import {
   shapeTreeOf,
   textOf,
   xmlPartOf,
+  writePptx,
   type PptxPackage,
 } from '../../store/index.ts';
 import { toBase64 } from '../commands/base64.ts';
 import { OpBatch } from '../commands/op-batch.ts';
+import { modernAuthors } from '../commands/comment-read.ts';
 import { importSlides, REFUSED } from '../commands/slide-import.ts';
 import { P15, treeOf } from '../commands/slide-structure.ts';
 import {
@@ -542,6 +544,53 @@ describe('insertSlides: use destination theme', () => {
     expect(box(renamed)).toBeUndefined();
     const another = (xml: string) => renamed(xml).replace(/<p:sp>.*?<\/p:sp>/s, '');
     expect(box(another)).toBeDefined();
+  });
+
+  test('a slide back in its deck brings the authors of its threaded comments the deck lost', () => {
+    const ms = 'http://schemas.microsoft.com/office/2018/10/relationships';
+    const p188 = 'xmlns:p188="http://schemas.microsoft.com/office/powerpoint/2018/8/main"';
+    const guid = (n: number) => `{BBBBBBBB-1111-4222-8333-44444444444${n}}`;
+    const author = (n: number, name: string) =>
+      `<p188:author id="${guid(n)}" name="${name}" initials="${name[0]}" userId="${name}" providerId="None"/>`;
+    const related = (type: string, target: string) => (xml: string) =>
+      xml.replace(
+        '</Relationships>',
+        `<Relationship Id="rIdMs" Type="${ms}/${type}" Target="${target}"/></Relationships>`
+      );
+    const typed = (part: string, type: string) =>
+      `<Override PartName="/ppt/${part}.xml" ContentType="application/vnd.ms-powerpoint.${type}+xml"/>`;
+    const withAuthors = (deck: Uint8Array, authors: string) =>
+      patch(deck, {
+        '[Content_Types].xml': (xml) => xml.replace('</Types>', `${typed('authors', 'authors')}</Types>`),
+        'ppt/_rels/presentation.xml.rels': related('authors', 'authors.xml'),
+        'ppt/authors.xml': () => `<p188:authorLst ${p188}>${authors}</p188:authorLst>`,
+      });
+    const plain = sourceDeck();
+    const kept = readPptx(
+      patch(withAuthors(plain, author(1, 'Ana') + author(2, 'Ben')), {
+        '[Content_Types].xml': (xml) =>
+          xml.replace('</Types>', `${typed('comments/modernComment_1', 'comments')}</Types>`),
+        'ppt/slides/_rels/slide2.xml.rels': related('comments', '../comments/modernComment_1.xml'),
+        'ppt/comments/modernComment_1.xml': () =>
+          `<p188:cmLst ${p188}><p188:cm id="{AAAAAAAA-1111-4222-8333-444444444444}" authorId="${guid(1)}" created="2026-01-01T00:00:00.000"/></p188:cmLst>`,
+      })
+    );
+    if (!kept.ok) throw new Error('reads');
+    /** The authors after Beta is back in `deck`, a version from before the slide's comment. */
+    const authors = (deck: Uint8Array) => {
+      const now = readPptx(deck);
+      if (!now.ok) throw new Error('reads');
+      const batch = new OpBatch(now.pkg);
+      const back = { at: [1], links: new Map() };
+      const formatting = 'useDestinationTheme';
+      importSlides(batch, { source: kept.pkg, slides: [1], formatting, back });
+      expect(packageIntegrity(writePptx(batch.pkg)).issues).toEqual([]);
+      return [...modernAuthors(batch.pkg)].map(([id, { name }]) => [id, name]);
+    };
+    const ana = [guid(1), 'Ana'];
+    const ben = [guid(2), 'Ben'];
+    expect(authors(plain)).toEqual([ana, ben]);
+    expect(authors(withAuthors(plain, author(2, 'Ben')))).toEqual([ben, ana]);
   });
 
   test('two masters with no name are not a master match', () => {

@@ -87,7 +87,8 @@ const deleteAll = (
 };
 
 /** Brings deleted slides back as one, those deleted together with their links to each other:
- * all, or none when one can't. */
+ * all that are kept, or none when one can't. One this person's delete didn't take, as another
+ * deleted it first, stays away. */
 const restoreAll = (
   live: Live,
   run: Run,
@@ -95,27 +96,38 @@ const restoreAll = (
   trash: Map<string, Deleted>,
 ): Why | undefined => {
   const ids = slideIds(live);
-  const places = new Map<Deleted, Map<string, number>>();
+  // A slide of this id while the deleted one is still kept is another slide: say so.
+  if (edits.some(({ slide }) => ids.includes(slide) && trash.has(slide))) return "taken";
+  // The order they'd give one after another, those that stay away in it too, as places count
+  // them. Slides of two deletions can come mixed, and go in by deletion.
+  const order = [...ids];
+  const deletions = new Map<Deleted, string[]>();
   for (const { slide, at } of edits) {
+    if (order.includes(slide)) continue;
+    order.splice(at, 0, slide);
     const kept = trash.get(slide);
-    // A slide of this id while the deleted one is still kept is another slide: say so.
-    if (ids.includes(slide) && kept) return "taken";
-    if (ids.includes(slide)) continue;
-    if (!kept) return "lost";
-    places.set(kept, new Map(places.get(kept)).set(slide, at));
+    if (kept) deletions.set(kept, [...(deletions.get(kept) ?? []), slide]);
   }
+  if (order.length === ids.length) return undefined;
+  if (deletions.size === 0) return "lost";
   const batch = live.batch();
   normalizePresentation(batch);
-  for (const [kept, back] of places) {
+  const here = new Set(ids);
+  for (const [kept, back] of deletions) {
     const now = new Map(presentationInfo(batch.pkg).slides.map((s) => [s.sldId, s.partName]));
     const held = presentationInfo(kept.deck).slides.map(({ sldId }) => sldId);
+    const at = back.map((slide) => {
+      const before = order.slice(0, order.indexOf(slide)).filter((id) => here.has(id));
+      here.add(slide);
+      return before.length;
+    });
     try {
       importSlides(batch, {
         source: kept.deck,
-        slides: [...back.keys()].map((id) => held.indexOf(id)),
+        slides: back.map((id) => held.indexOf(id)),
         formatting: "useDestinationTheme",
         back: {
-          at: [...back.values()],
+          at,
           links: new Map(
             kept.slides.flatMap(({ sldId, partName }) => {
               const part = now.get(sldId);

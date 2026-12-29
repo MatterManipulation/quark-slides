@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { notesText } from "../engine/core/src/automation/commands/notes-commands.ts";
 import { openStore } from "../engine/core/src/automation/commands/open-store.ts";
+import { deckSections } from "../engine/core/src/automation/commands/slide-sections.ts";
 import {
   presentationInfo,
   readPptx,
@@ -650,6 +651,106 @@ it.effect(
       const refused = yield* send("gone 3", forward).pipe(Effect.flip);
       expect(refused).toMatchObject({ code: "EDIT_UNKEPT", why: "changed" });
       expect(order(yield* shown(quark, deck))).toEqual([a, b, c]);
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "Undo brings back what a deletion took, in its place and section, without a slide an agent deleted first, and slides of two deletions sent at once in order",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const { id: deck } = yield* quark.call(Decks.importFile, {
+        path: fixture("slide-structure.pptx"),
+      });
+      const before = yield* shown(quark, deck);
+      const order = Effect.map(shown(quark, deck), (pkg) =>
+        presentationInfo(pkg).slides.map(({ sldId }) => sldId),
+      );
+      const all = yield* order;
+      const [a = "", b = "", c = "", d = ""] = all;
+      const send = (changeId: string, edits: ReturnType<typeof deleteSteps>["back"]) =>
+        quark.call(Decks.edit, { deck, changeId, edits });
+
+      // The first slide of the second section, by itself.
+      const alone = deleteSteps(before, [c]);
+      yield* send("c gone", alone.forward);
+      yield* send("c back", alone.back);
+      expect(deckSections(yield* shown(quark, deck))).toEqual(deckSections(before));
+
+      // Two deletions, their slides back in one change.
+      const both = deleteSteps(before, [a, c]);
+      yield* send("a and c gone", both.forward);
+      yield* send("b gone", deleteSteps(before, [b]).forward);
+      expect(yield* order).toEqual([d]);
+      yield* send("all back", deleteSteps(before, [a, b, c]).back);
+      expect(yield* order).toEqual(all);
+      expect(deckSections(yield* shown(quark, deck))).toEqual(deckSections(before));
+
+      // An agent deletes one of the two first: the other comes back, where it was.
+      const { forward, back } = deleteSteps(before, [b, c]);
+      yield* edit(quark, deck, [
+        { op: "getSlide", key: { id: b } },
+        { op: "deleteSlide", slide: { result: 0 } },
+      ]);
+      yield* send("c gone, b not there", forward);
+      expect(yield* order).toEqual([a, d]);
+      yield* send("c back, b not", back);
+      expect(yield* order).toEqual([a, c, d]);
+      expect(slideMark(yield* shown(quark, deck), c)).toBe(slideMark(before, c));
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "an Undo that can't bring a slide back, or has none of them left, is refused as lost and changes nothing",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      // Slide 2's comments don't read, so they can't be copied.
+      const path = yield* withFiles("hyperlinks.pptx", yield* scratch, {
+        "[Content_Types].xml": (xml) =>
+          xml.replace(
+            "</Types>",
+            '<Override PartName="/ppt/comments/comment1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.comments+xml"/></Types>',
+          ),
+        "ppt/slides/_rels/slide2.xml.rels": related(
+          "rIdC",
+          `${RELS}/comments`,
+          "../comments/comment1.xml",
+        ),
+        "ppt/comments/comment1.xml": () => "not XML",
+      });
+      const { id: deck } = yield* quark.call(Decks.importFile, { path });
+      const before = yield* shown(quark, deck);
+      const [a = "", b = "", c = ""] = presentationInfo(before).slides.map(({ sldId }) => sldId);
+      const file = Effect.sync(() =>
+        readFileSync(join(quark.dataDir, "decks", deck, "deck.pptx")).toString("base64"),
+      );
+      const { forward, back } = deleteSteps(before, [a, b]);
+      yield* quark.call(Decks.edit, { deck, changeId: "gone", edits: forward });
+      const without = yield* file;
+      const undo = (changeId: string, edits: typeof back) =>
+        quark.call(Decks.edit, { deck, changeId, edits });
+      const lost = { code: "EDIT_UNKEPT", why: "lost" };
+      expect(yield* undo("back", back).pipe(Effect.flip)).toMatchObject(lost);
+      expect((yield* file) === without).toBe(true);
+
+      // The one that can still does, by itself.
+      yield* undo("a back", [{ kind: "restore", slide: a, at: 0 }]);
+      const after = presentationInfo(yield* shown(quark, deck)).slides.map(({ sldId }) => sldId);
+      expect(after).toEqual([a, c]);
+
+      // Slides starts again: what it kept is gone.
+      yield* quark.call(Decks.edit, {
+        deck,
+        changeId: "a gone",
+        edits: [{ kind: "delete", slide: a }],
+      });
+      yield* quark.restart;
+      const restarted = yield* file;
+      expect(yield* undo("back again", back).pipe(Effect.flip)).toMatchObject(lost);
+      expect((yield* file) === restarted).toBe(true);
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );

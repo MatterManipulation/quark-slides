@@ -48,6 +48,8 @@ import {
 import { toBase64 } from './base64.ts';
 import { CommandRefusal, type OpBatch } from './op-batch.ts';
 import { partNameKey } from '@eigenpal/ooxml-core';
+import { bringModernAuthors } from './comment-modern.ts';
+import { slideCommentParts } from './comment-read.ts';
 import { addRelationship, relativeTarget, xmlAttr, XML_DECL } from './package-edits.ts';
 import { specFromXml } from './shape-commands.ts';
 import { registerSlide, registerSlides } from './slide-commands.ts';
@@ -80,9 +82,9 @@ export interface SlideImport {
    * The slides come back to the deck they were deleted from, as they were: each on its own
    * layout, untouched, while the deck still has it (`ownLayout`), with its slide id, which no
    * slide here has now, and with its creation id, while no other slide has that. Threaded
-   * comments and controls come along. Each goes in at its place in `at`, one after another. A
-   * link to a slide that is not imported keeps to the part `links` names (source part to this
-   * one).
+   * comments and controls come along, and the authors of those comments that the deck lost
+   * since. Each goes in at its place in `at`, one after another. A link to a slide that is not
+   * imported keeps to the part `links` names (source part to this one).
    */
   readonly back?: {
     readonly at: readonly number[];
@@ -829,6 +831,8 @@ const MAX_SLIDE_ID = 2_147_483_647;
 /**
  * Import slides of another presentation after slide `after`, in one batch. Returns the new
  * slide ids, in order. Refuses a slide with threaded comments or controls (`disabled.slideNotCopyable`).
+ * With `back`, the slides come back to their own deck instead: each at its place in `back.at`
+ * (`after` counts for nothing), under the slide id it had, threaded comments and controls too.
  */
 export function importSlides(batch: OpBatch, request: SlideImport): string[] {
   const { source, back, after = -1 } = request;
@@ -868,6 +872,8 @@ export function importSlides(batch: OpBatch, request: SlideImport): string[] {
   importer.run();
   importer.flush();
   mergeImportedComments(batch, source, importer.comments);
+  if (refs.some((ref) => slideCommentParts(source, ref.partName).modern.length > 0))
+    bringModernAuthors(batch, source);
   importer.registerMasters();
   importer.dropLinks();
 
