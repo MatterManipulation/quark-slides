@@ -64,8 +64,8 @@ import {
 /** How long a call that reads or writes a whole deck may take. */
 const DECK_WORK = "2 minutes";
 /** The most edits one gesture sends. The time and memory to apply them grow with the square of
- * how many (3,000 things moved: 12 seconds), and Matter stops a backend silent for a minute. */
-const GESTURE_MOST = 3000;
+ * how many: moving 1,000 things takes a second, moving 3,000 a quarter of a minute. */
+const GESTURE_MOST = 1000;
 
 const path = Schema.String.check(Schema.isMinCodePoints(1));
 const deckId = { deck: Schema.String };
