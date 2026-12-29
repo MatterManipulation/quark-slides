@@ -1,6 +1,7 @@
 import { Button, Icon, TextAreaField, Tooltip } from "@matter/ui";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { notesText } from "../engine/core/src/automation/commands/notes-commands.ts";
+import type { PersonEdit } from "../src/model.js";
 import type { OpenDeck } from "./open-deck.js";
 import { outbox } from "./outbox.js";
 
@@ -9,6 +10,9 @@ const QUIET_MS = 600;
 
 /** Said when the deck refused the person's notes: someone changed them meanwhile. */
 export const NOTES_REFUSED = "These notes changed meanwhile, so yours aren't saved yet.";
+/** Said when the deck refused them though the notes it has are those they were typed on. */
+export const NOTES_UNKEPT =
+  "These notes couldn't be saved. They stay here until you leave the slide.";
 
 /** The slide's notes as the deck will hold them once the person's edits on their way land:
  * what the next edit of them expects. Computed, never kept, so a refused edit leaves it the
@@ -49,7 +53,9 @@ export function Notes({
   const stored = notesText(open.replica.confirmed.package, index);
   const [draft, setDraft] = useState<string>();
   const [typing, setTyping] = useState(false);
-  const [refused, setRefused] = useState(false);
+  /** The first of the person's notes the deck refused, until the next go out: those sent on top
+   * of them before the answer are refused for that alone. */
+  const [refused, setRefused] = useState<PersonEdit | false>(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   /** The notes the draft is typed on: what its next send expects. */
   const base = useRef<string>(undefined);
@@ -91,9 +97,10 @@ export function Notes({
     () =>
       outbox.answered((on, deck, batch, ok) => {
         if (ok || on !== open.on || deck !== open.deck) return;
-        if (!batch.edits.some((edit) => edit.kind === "notes" && edit.slide === slide)) return;
+        const mine = batch.edits.find((edit) => edit.kind === "notes" && edit.slide === slide);
+        if (!mine) return;
         outbox.dismiss(on, deck);
-        setRefused(true);
+        setRefused((first) => first || mine);
         // The next edit is typed on the deck's notes as they are then.
         base.current = undefined;
       }),
@@ -163,7 +170,7 @@ export function Notes({
       )}
       {!shut && refused && (
         <p className="slides-notes-said" role="status">
-          {NOTES_REFUSED}
+          {refused.kind === "notes" && refused.expect === stored ? NOTES_UNKEPT : NOTES_REFUSED}
         </p>
       )}
     </section>

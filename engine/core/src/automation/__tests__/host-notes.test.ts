@@ -142,6 +142,25 @@ describe('automation host: speaker notes', () => {
     expect(named(info.slides[0]!.notesPart!).map((r) => r.target)).toEqual(masters);
   });
 
+  test.each([
+    ['text placeholder', /<p:sp>(?:(?!<p:sp>).)*type="body".*?<\/p:sp>/s],
+    ['text body', /<p:txBody>.*?<\/p:txBody>/s],
+  ])('a notes slide with no %s gets one with the text', (_, gone) => {
+    const files = unzipSync(buildPptx({ slides: [{ ...blankSlide, notes: 'Old notes' }] }));
+    const name = 'ppt/notesSlides/notesSlide1.xml';
+    files[name] = strToU8(strFromU8(files[name]!).replace(gone, ''));
+    const host = open(zipSync(files));
+    expect(notes(host, slides(host)[0]!)).toEqual({ kind: 'text', text: '' });
+    ok(host, [{ op: 'setSlideNotes', slide: slides(host)[0]!, text: 'Say this\nand that' }]);
+    const again = open(saved(host));
+    expect(notes(again, slides(again)[0]!)).toEqual({ kind: 'text', text: 'Say this\nand that' });
+    const { pkg, info } = whole(saved(host));
+    const tree = child(child(xmlPartOf(pkg, info.slides[0]!.notesPart!)!.root, 'p:cSld'), 'p:spTree');
+    const shapes = elements(tree).filter((el) => el.local === 'sp');
+    const ids = shapes.map((el) => attr(elements(elements(el)[0])[0], 'id'));
+    expect(new Set(ids).size).toBe(2);
+  });
+
   test('reads, edits, and creates the notes slide, and the notes survive save and reopen', () => {
     const host = open();
     const [first, second] = slides(host);

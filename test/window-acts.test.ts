@@ -211,6 +211,50 @@ it.effect(
 );
 
 it.effect(
+  "notes on a notes slide that doesn't read are refused alone, and the words around them are kept",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const made = yield* threeSlides(quark);
+      const [slide = "", second = ""] = made.slides;
+      const note = { kind: "notes" as const, slide };
+      yield* quark.call(Decks.edit, {
+        deck: made.deck,
+        changeId: "note",
+        edits: [{ ...note, text: "Old" }],
+      });
+      const bytes = readFileSync(join(quark.dataDir, "decks", made.deck, "deck.pptx"));
+      const files = unzipSync(new Uint8Array(bytes));
+      const broken = Object.keys(files).filter((name) => /notesSlide\d+\.xml$/.test(name));
+      expect(broken).toHaveLength(1);
+      for (const name of broken) files[name] = strToU8("<p:notes><broken");
+      const file = join(yield* scratch, "broken.pptx");
+      yield* Effect.promise(() => writeFile(file, zipSync(files)));
+      const { deck } = yield* quark.agent.call(Tools.import, { path: file });
+      const pkg = yield* shown(quark, deck);
+      const typed = (on: string, from: string, words: string) => {
+        const [title] = thingsOf(pkg, partOf(pkg, on));
+        const text = { slide: on, thing: title?.id ?? "", aspect: "text" as const };
+        const to = JSON.parse(JSON.stringify(partNow(pkg, text)).replace(from, words));
+        return { kind: "thing" as const, ...text, to };
+      };
+      const edits = [
+        typed(slide, "Slide 1", "Before"),
+        { ...note, text: "Say", expect: "" },
+        { ...note, text: "Say hello", expect: "Say" },
+        typed(second, "Slide 2", "After"),
+      ];
+      const sends = quark.call(Decks.edit, { deck, changeId: "typed", edits }).pipe(Effect.flip);
+      // Sent again, it answers the same.
+      for (const refusal of [yield* sends, yield* sends])
+        expect(refusal).toMatchObject({ code: "EDIT_UNKEPT", why: "taken" });
+      const words = (yield* quark.agent.call(Tools.outline, { deck })).slides;
+      expect(words.map((each) => each.title)).toEqual(["Before", "After", "Slide 3"]);
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
   "Undo of Duplicate takes the copy away while it is as made, and is refused once an agent edited it",
   () =>
     Effect.gen(function* () {

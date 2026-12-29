@@ -54,6 +54,26 @@ const onSlide = (host: AutomationHost, id: string, op: Record<string, unknown>) 
   return done.results[1];
 };
 
+/** Sets the notes of slide `at`, or says why not: "taken" where the deck can't hold them, as
+ * when the notes slide's XML can't be read. */
+const keepNotes = (
+  live: Live,
+  { slide, text, expect }: Extract<PersonEdit, { kind: "notes" }>,
+  at: number,
+): Why | undefined => {
+  if (at < 0) return "slide-gone";
+  const now = notesText(live.store.package, at);
+  if (now === text) return undefined;
+  if (expect !== undefined && now !== expect) return "changed";
+  const done = live.host.execute({
+    operations: [
+      { op: "getSlide", key: { id: slide } },
+      { op: "setSlideNotes", slide: { result: 0 }, text },
+    ],
+  });
+  return done.ok ? undefined : "taken";
+};
+
 /** Gives the slide made last (`made`, its id now) the id `as`, where none has it. */
 const renameSlide = (live: Live, made: string, as: string) => {
   const ref = presentationInfo(live.store.package).slides.find((slide) => slide.sldId === made);
@@ -86,6 +106,7 @@ const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string,
   };
   // Runs of thing edits go as one transaction.
   let things: ThingEdit[] = [];
+  let refused: Why | undefined;
   const flush = (): Why | undefined => {
     if (things.length === 0) return undefined;
     const made = thingOps(live.store.package, things);
@@ -114,11 +135,9 @@ const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string,
     const at = ids.indexOf(edit.slide);
     switch (edit.kind) {
       case "notes": {
-        if (at < 0) return "slide-gone";
-        const now = notesText(live.store.package, at);
-        if (now === edit.text) break;
-        if (edit.expect !== undefined && now !== edit.expect) return "changed";
-        onSlide(live.host, edit.slide, { op: "setSlideNotes", text: edit.text });
+        // Refused, they refuse themselves alone: nothing after them rests on them.
+        const why = keepNotes(live, edit, at);
+        refused ??= why;
         break;
       }
       case "move": {
@@ -177,7 +196,7 @@ const applyEdits = (live: Live, edits: readonly PersonEdit[], trash: Map<string,
       }
     }
   }
-  return flush();
+  return flush() ?? refused;
 };
 
 export const makeWindowActs = (open: Open) =>

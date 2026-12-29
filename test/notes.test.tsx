@@ -17,7 +17,7 @@ import {
   writePptx,
 } from "../engine/core/src/store/index.ts";
 import type { Change, PersonEdit } from "../src/model.js";
-import { NOTES_REFUSED, Notes } from "../ui/Notes.js";
+import { NOTES_REFUSED, NOTES_UNKEPT, Notes } from "../ui/Notes.js";
 import { outbox, type Send } from "../ui/outbox.js";
 import { DeckReplica } from "../ui/replica.js";
 
@@ -130,6 +130,20 @@ it("keeps the person's notes when the deck refused them, and saves them over the
     expect: "The agent's",
   });
   expect(container.textContent).not.toContain(NOTES_REFUSED);
+
+  // The deck can't hold them, nor those typed before it said so, though nobody changed them:
+  // said as that, and they stay, sent once.
+  await write("Mine, and more");
+  const problem = { code: "EDIT_UNKEPT", message: "That change didn't keep." };
+  for (const at of [1, 2]) {
+    await act(async () => asked[at]?.answer({ outcome: "answered", ok: false, problem }));
+    expect(container.textContent).toContain(NOTES_UNKEPT);
+    expect(field().value).toBe("Mine, and more");
+  }
+  await act(async () => field().focus());
+  await act(async () => field().blur());
+  expect(field().value).toBe("Mine, and more");
+  expect(asked).toHaveLength(3);
   await act(async () => root.unmount());
 });
 

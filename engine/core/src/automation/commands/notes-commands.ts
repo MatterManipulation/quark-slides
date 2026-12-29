@@ -20,7 +20,14 @@ import {
 import type { NotesFormat, NotesParagraph, NotesRun, TextPoint } from '../../contracts/neutral.ts';
 import { notesMasterOf } from './notes-master.ts';
 import { CommandRefusal, type OpBatch } from './op-batch.ts';
-import { addOverride, addRelationship, freePartName, XML_DECL } from './package-edits.ts';
+import {
+  addOverride,
+  addRelationship,
+  freePartName,
+  nextShapeId,
+  XML_DECL,
+} from './package-edits.ts';
+import { appendShape, specFromXml } from './shape-commands.ts';
 import { NS_DECL, SP_TREE_HEAD, slideRef } from './slide-commands.ts';
 import {
   deleteRange,
@@ -36,11 +43,33 @@ import { cleanText } from './text-units.ts';
 import { diffHunks, type TextHunk } from '../../store/package/text-diff.ts';
 
 /** The body placeholder of a notes slide. */
-function notesBody(pkg: PptxPackage, notesPart: string): Element | undefined {
-  for (const el of elements(shapeTreeOf(pkg, notesPart)))
-    if (attr(path(el, 'p:nvSpPr', 'p:nvPr', 'p:ph'), 'type') === 'body')
-      return child(el, 'p:txBody');
-  return undefined;
+const notesPlaceholder = (pkg: PptxPackage, notesPart: string): Element | undefined =>
+  elements(shapeTreeOf(pkg, notesPart)).find(
+    (el) => attr(path(el, 'p:nvSpPr', 'p:nvPr', 'p:ph'), 'type') === 'body'
+  );
+
+/** The text body of a notes slide's body placeholder. */
+const notesBody = (pkg: PptxPackage, notesPart: string): Element | undefined =>
+  child(notesPlaceholder(pkg, notesPart), 'p:txBody');
+
+const EMPTY_BODY =
+  '<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US" dirty="0"/></a:p></p:txBody>';
+const placeholderXml = (id: number): string =>
+  `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Notes Placeholder ${id - 1}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/>${EMPTY_BODY}</p:sp>`;
+
+/** The text body of a notes slide, added, with its placeholder, where there is none. */
+function ensureNotesBody(batch: OpBatch, part: string): Element {
+  const tree = shapeTreeOf(batch.pkg, part);
+  if (!tree) throw new CommandRefusal('errors.unsupported', 'unreadable notes slide');
+  const shape = notesPlaceholder(batch.pkg, part);
+  if (!shape) appendShape(batch, part, placeholderXml(nextShapeId(batch, tree)));
+  else if (!child(shape, 'p:txBody')) {
+    const ext = shape.children.findIndex((c) => c.type === 'element' && c.local === 'extLst');
+    const index = ext < 0 ? shape.children.length : ext;
+    const spec = specFromXml(EMPTY_BODY);
+    batch.insert({ op: 'insertNode', part, parent: shape.id, index, spec });
+  }
+  return notesBody(batch.pkg, part)!;
 }
 
 /** Speaker notes of slide `index` as plain text (paragraphs and line breaks as newlines). */
@@ -163,10 +192,10 @@ function editBody(batch: OpBatch, part: string, bodyId: string, before: string, 
 }
 
 /**
- * Set the speaker notes of slide `index`, creating the notes slide when it is missing, and the
- * notes master with it in a deck that has none. Only the changed text is rewritten, so
- * formatted runs keep their formatting. Line breaks in the text become paragraphs; characters
- * XML cannot hold are removed.
+ * Set the speaker notes of slide `index`, creating the notes slide, or its text placeholder,
+ * when it is missing, and the notes master with it in a deck that has none. Only the changed
+ * text is rewritten, so formatted runs keep their formatting. Line breaks in the text become
+ * paragraphs; characters XML cannot hold are removed.
  */
 export function setNotes(
   batch: OpBatch,
@@ -177,8 +206,8 @@ export function setNotes(
   const text = cleanText(raw).replace(/\u000B/g, '\n');
   const ref = slideRef(batch.pkg, index);
   if (ref.notesPart && batch.pkg.parts.has(ref.notesPart)) {
-    const body = notesBody(batch.pkg, ref.notesPart);
-    if (!body) throw new CommandRefusal('errors.unsupported', 'notes without a body placeholder');
+    if (!text && !notesBody(batch.pkg, ref.notesPart)) return;
+    const body = ensureNotesBody(batch, ref.notesPart);
     editBody(batch, ref.notesPart, body.id, notesText(batch.pkg, index), text);
     if (shown) matchShownFormats(batch, index, text, shown);
     return;
@@ -192,9 +221,7 @@ export function setNotes(
     xml:
       `${XML_DECL}<p:notes ${NS_DECL}><p:cSld><p:spTree>${SP_TREE_HEAD}` +
       '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide Image Placeholder 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>' +
-      '<p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/>' +
-      '<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US" dirty="0"/></a:p></p:txBody></p:sp>' +
-      '</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>',
+      `${placeholderXml(3)}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`,
   });
   // The text goes in through the text model as nodes, never through the XML template.
   editBody(batch, notesName, notesBody(batch.pkg, notesName)!.id, '', text);

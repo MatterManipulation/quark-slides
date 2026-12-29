@@ -46,11 +46,11 @@ export function setSlideNotes(ctx: PlanContext, ref: AutomationRef, text: string
   } catch (e) {
     // Content the presentation lacks is unsupported content, not a refused transaction.
     const detail = e instanceof CommandRefusal && e.reason === 'errors.unsupported' && e.detail;
-    if (detail === 'notes without a body placeholder')
+    if (detail === 'unreadable notes slide')
       throw new AutomationFailure(
         'unsupported-content',
-        'the notes slide has no body placeholder with a text body',
-        'notes-body'
+        'the notes slide cannot be read',
+        'notes-slide'
       );
     edit(() => {
       throw e;
