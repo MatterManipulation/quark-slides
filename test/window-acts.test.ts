@@ -9,21 +9,27 @@ import { expect, it, vi } from "@effect/vitest";
 import { runQuark } from "@matter/testing";
 import * as Effect from "effect/Effect";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
+import { PNG } from "pngjs";
 import { notesText } from "../engine/core/src/automation/commands/notes-commands.ts";
 import { openStore } from "../engine/core/src/automation/commands/open-store.ts";
 import { deckSections } from "../engine/core/src/automation/commands/slide-sections.ts";
+import { createStoreAutomationHost } from "../engine/core/src/automation/server-host.ts";
+import { createPptxEditor } from "../engine/core/src/editor/pptx-editor.ts";
 import {
+  type PptxPackage,
   presentationInfo,
   readPptx,
   relationshipsOf,
   serializeXmlPart,
+  writePptx,
 } from "../engine/core/src/store/index.ts";
 import { withoutNotesMaster } from "../engine/fixtures/builder.ts";
 import { packageIntegrity } from "../engine/fixtures/package-integrity.ts";
 import { nextEpoch } from "../src/decks.js";
-import { partNow, slideMark, slideMarks, thingsOf } from "../src/person-edits.js";
+import { editsOf, partNow, slideMark, slideMarks, thingsOf } from "../src/person-edits.js";
 import { Decks, Tools } from "../src/service.js";
 import { outbox, type Send } from "../ui/outbox.js";
+import { DeckReplica } from "../ui/replica.js";
 import { addSteps, deleteSteps, duplicateSteps } from "../ui/slide-steps.js";
 import { edit, fill, fixture, layoutId, quarkFolder, scratch } from "./support.js";
 
@@ -88,6 +94,17 @@ const issuesOf = (quark: { dataDir: string }, deck: string) =>
       new Uint8Array(readFileSync(join(quark.dataDir, "decks", deck, "deck.pptx"))),
     ).issues.map((issue) => issue.replace(/slide\d+\.xml/, "slide")),
   );
+
+/** A window's session on `base`, which numbers what it makes as a window does. */
+const windowOn = (base: PptxPackage) =>
+  new DeckReplica({
+    deck: "deck",
+    epoch: "e1",
+    revision: 0,
+    base,
+    outlet: { pending: () => [], put: () => {} },
+    sessionId: "window-1",
+  });
 
 /** The deck's file as it is now, opened as the window opens it. */
 const shown = (quark: { dataDir: string }, deck: string) =>
@@ -462,6 +479,108 @@ it.effect(
       const notesRefused = yield* send("undo-notes", noted.back).pipe(Effect.flip);
       expect(notesRefused).toMatchObject({ code: "EDIT_UNKEPT", why: "changed" });
       expect(yield* ids()).toContain(withNotes);
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it("a slide's mark is the same however its pictures are numbered, and moves with a picture's bytes, its place and the notes", () => {
+  const picture = (shade: number) => {
+    const png = new PNG({ width: 2, height: 2 });
+    png.data.fill(shade);
+    return PNG.sync.write(png).toString("base64");
+  };
+  /** A slide with a picture for each of `shades`, whose relationship ids count from `first`; `link`
+   * writes each picture's own attribute and a second one beside it. */
+  const deck = (shades: readonly number[], first: number, notes = "Say hello", link = "$&") => {
+    const read = readPptx(
+      new Uint8Array(readFileSync(join(import.meta.dirname, "../assets/blank.pptx"))),
+    );
+    if (!read.ok) throw new Error("reads");
+    const store = openStore(read.pkg);
+    const slide = { result: 0 };
+    const made = createStoreAutomationHost(store).execute({
+      operations: [
+        { op: "addSlide" },
+        { op: "setSlideNotes", slide, text: notes },
+        ...shades.map((shade) => ({
+          op: "addShape" as const,
+          container: slide,
+          shape: { kind: "picture" as const, base64: picture(shade) },
+        })),
+      ],
+    });
+    if (!made.ok) throw new Error(JSON.stringify(made.results));
+    const files = unzipSync(writePptx(store.package));
+    for (const name of Object.keys(files).filter((each) => /slides\/(_rels\/)?slide1\./.test(each)))
+      files[name] = strToU8(
+        strFromU8(files[name] ?? new Uint8Array())
+          .replace(/"rId(\d+)"/g, (_, id) => `"rId${first + Number(id)}"`)
+          .replace(/r:embed=("rId\d+")/g, link),
+      );
+    const again = readPptx(zipSync(files));
+    if (!again.ok) throw new Error("reads again");
+    const id = presentationInfo(again.pkg).slides[0]?.sldId ?? "";
+    const mark = slideMark(again.pkg, id);
+    expect(mark).toEqual(expect.any(String));
+    return mark;
+  };
+  const mark = deck([10, 200], 0);
+  expect(deck([10, 200], 40)).toBe(mark);
+  expect(deck([10, 201], 0)).not.toBe(mark);
+  expect(deck([200, 10], 0)).not.toBe(mark);
+  expect(deck([10, 200], 0, "Say goodbye")).not.toBe(mark);
+  const linked = deck([10, 200], 0, "Say hello", 'r:embed=$1 r:link="rId99"');
+  expect(deck([10, 200], 0, "Say hello", 'r:link="rId99" r:embed=$1')).toBe(linked);
+  expect(deck([10, 200], 0, "Say hello", 'r:link=$1 r:embed="rId99"')).not.toBe(linked);
+});
+
+it.effect(
+  "a slide is deleted right after a picture on it was replaced or pasted, before the answer or after it",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* yes();
+      const { deck, slides } = yield* threeSlides(quark);
+      const png = (shade: number) => {
+        const made = new PNG({ width: 2, height: 2 });
+        made.data.fill(shade);
+        return new Uint8Array(PNG.sync.write(made));
+      };
+      const path = join(yield* scratch, "photo.png");
+      yield* Effect.promise(() => writeFile(path, png(10)));
+      const acts = [
+        { type: "replaceImage", shade: 200, answered: false },
+        { type: "replaceImage", shade: 10, answered: true },
+        { type: "insertImage", shade: 90, answered: false },
+      ] as const;
+      for (const [at, { type, shade, answered }] of acts.entries()) {
+        const slide = slides[at] ?? "";
+        yield* edit(quark, deck, [
+          { op: "getSlide", key: { id: slide }, ref: "s" },
+          { op: "addShape", container: { ref: "s" }, shape: { kind: "picture", path } },
+        ]);
+        // The window numbers the new picture its own way. The slide is the deck's first by now.
+        const pkg = yield* shown(quark, deck);
+        const picture = thingsOf(pkg, partOf(pkg, slide)).at(-1);
+        const editor = createPptxEditor({
+          modules: [{ id: "collaboration", collaboration: { session: windowOn(pkg) } }],
+          substitutes: false,
+        });
+        yield* Effect.promise(() => editor.load(writePptx(pkg)));
+        editor.setSelection({ kind: "shapes", nodeIds: [picture?.el.id ?? ""] });
+        const before = editor.session?.store.package ?? pkg;
+        const size = { mime: "image/png", width: 2, height: 2 };
+        expect(editor.exec({ type, bytes: png(shade), ...size }).ok).toBe(true);
+        const after = editor.session?.store.package ?? pkg;
+        const edits = editsOf(before, after, [partOf(after, slide)]);
+        expect(edits).toHaveLength(1);
+        const { forward } = deleteSteps(after, [slide]);
+        editor.destroy();
+        const batches = answered ? [edits, forward] : [[...edits, ...forward]];
+        for (const [n, batch] of batches.entries())
+          yield* quark.call(Decks.edit, { deck, changeId: `${slide}-${n}`, edits: batch });
+      }
+      const left = yield* quark.agent.call(Tools.outline, { deck });
+      expect(left.slides).toEqual([]);
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );

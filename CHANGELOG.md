@@ -26,6 +26,7 @@
 - Redo puts a copied, pasted or new thing back where it was, in its group and behind what was in front of it, rather than in front of everything.
 - Several slides deleted at once go together and come back together, with their links to each other, even when one links to another: the delete stopped half way before. If someone changed one of them meanwhile, none goes.
 - Undo brings back a slide with a threaded comment or an embedded control, which was lost before, and puts a section's first slide back in its own section.
+- A slide with a picture you just pasted or replaced can be deleted at once, and Undo of duplicating it works. Both could be refused as someone else's change.
 
 ## 0.1.0
 
