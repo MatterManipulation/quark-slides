@@ -59,6 +59,16 @@
   flex: 1;
   min-height: 0;
 }
+/* The system's own buttons lie over the last slide, drawn for the theme and not for it: the
+   page's ground fades in behind them, under the bar. */
+.slides-hand:not([data-whole]) .slides-hand-pages::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: calc(var(--matter-bar-room) - var(--matter-bar) + 8px);
+  background: linear-gradient(to top, var(--matter-solid-window) calc(100% - 28px), transparent);
+  pointer-events: none;
+}
 .slides-column {
   height: 100%;
   margin: 0;
