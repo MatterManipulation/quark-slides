@@ -25,18 +25,14 @@ export function KeepDock({ deck }: { deck: string }) {
           onSelect: () => void keep(),
         }}
       >
-        <input
-          className="slides-bar-field"
+        <textarea
+          rows={1}
           aria-label="What this version is"
           placeholder="What this version is"
-          enterKeyHint="done"
           autoComplete="off"
           maxLength={200}
           value={note}
           onChange={(event) => setNote(event.currentTarget.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.nativeEvent.isComposing) void keep();
-          }}
         />
       </WindowDock>
     </>

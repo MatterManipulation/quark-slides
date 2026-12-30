@@ -157,10 +157,9 @@ const write = (at: HTMLInputElement | HTMLTextAreaElement | null | undefined, wo
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(at), "value")?.set?.call(at, words);
     at.dispatchEvent(new Event("input", { bubbles: true }));
   });
-const enter = async (at: Element | null) => {
-  await act(async () => {
-    at?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-  });
+/** Sends what is asked in the bar. */
+const send = async () => {
+  await press(named("Ask"));
   await settle();
 };
 /** Does what the head's menu calls `label`. */
@@ -181,7 +180,8 @@ const scrolledTo = (first: number) =>
   });
 const sheet = () =>
   document.querySelector<HTMLTextAreaElement>('[role=dialog] textarea[aria-label^="On "]');
-const field = () => host.querySelector<HTMLInputElement>('input[aria-label="Ask for a change"]');
+const field = () =>
+  host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Ask for a change"]');
 
 it("a deck is its slides under each other, with no toolbar, strip or notes round them", async () => {
   const { frame } = await inHand(deckPlace);
@@ -217,7 +217,7 @@ it("asking for a change comments on the slide the person is at and hands the dec
   port.on(Decks.handOff, () => {});
   await press(column()?.children[2]?.querySelector("button"));
   await write(field(), "Shorter, please");
-  await enter(field());
+  await send();
   expect(port.callsOf(Decks.comment)).toEqual([
     { deck: "d1", slide: slides[2], body: "Shorter, please" },
   ]);
@@ -260,7 +260,7 @@ it("words begun for the agent stay with their slide, whatever the bar does meanw
   expect(field()?.value).toBe("");
   await act(async () => frame.back());
   await press(column()?.children[0]?.querySelector("button"));
-  await enter(field());
+  await send();
   expect(port.callsOf(Decks.comment)).toEqual([{ deck: "d1", slide: slides[0], body: "Shorter" }]);
   await write(field(), "");
 });
@@ -326,14 +326,14 @@ it("a tap on a comment has its slide alone, and Resolve is under its words", asy
 it("the versions are rows whose tap compares, with the bar keeping one by name", async () => {
   const { port } = await inHand(laidOut);
   port.on(Decks.saveVersion, () => new Promise<never>(() => {}));
-  expect(document.querySelector('input[aria-label="What this version is"]')).toBeNull();
+  expect(document.querySelector('textarea[aria-label="What this version is"]')).toBeNull();
   await press(
     [...document.querySelectorAll(".slides-panel-tabs label")]
       .find((each) => each.textContent === "Versions")
       ?.querySelector("input"),
   );
   await settle();
-  await write(document.querySelector('input[aria-label="What this version is"]'), "Spring");
+  await write(document.querySelector('textarea[aria-label="What this version is"]'), "Spring");
   await press(named("Keep version"));
   expect(port.callsOf(Decks.saveVersion)).toEqual([{ deck: "d1", note: "Spring" }]);
   await press(document.querySelector(".matter-hand-row button"));

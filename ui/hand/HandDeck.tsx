@@ -485,17 +485,13 @@ function Ask({
             : present
         }
       >
-        <input
-          className="slides-bar-field"
+        <textarea
+          rows={1}
           aria-label="Ask for a change"
           placeholder="Ask for a change"
-          enterKeyHint="send"
           autoComplete="off"
           value={words}
           onChange={(event) => write(event.currentTarget.value, keyOf(words ? slide : begin()))}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.nativeEvent.isComposing) void ask();
-          }}
         />
       </WindowDock>
     </>
