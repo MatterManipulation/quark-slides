@@ -1,4 +1,5 @@
 import { type QuarkClient, useCall } from "@matter/sdk/window";
+import { useInHand } from "@matter/ui";
 import { useEffect, useState } from "react";
 import type { DeckRecord, SlidePreview } from "../src/model.js";
 import { Decks } from "../src/service.js";
@@ -60,10 +61,17 @@ export function Cover({
       return out;
     },
   };
+  const hand = useInHand();
   const empty = preview !== undefined && (preview.slideCount === 0 || !preview.svg);
   return (
     <div className="slides-cover" data-empty={empty || undefined} aria-hidden="true">
       {preview && !empty && <SlideSvg client={source} preview={preview} alt="" />}
+      {/* In the hand the cover is all there is to see of a deck: a blank slide's white. */}
+      {hand && empty && (
+        <svg viewBox="0 0 16 9" aria-hidden="true">
+          <rect width="16" height="9" fill="#fff" />
+        </svg>
+      )}
     </div>
   );
 }

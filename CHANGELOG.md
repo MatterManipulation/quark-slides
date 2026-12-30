@@ -8,7 +8,8 @@
 - A long deck stays light on a phone: only the slides near the screen are drawn.
 - Presenting on a phone fills the screen with the slide. A swipe up shows its speaker notes, and Back ends it.
 - The decks on a phone are two covers across with New deck in the bar. Hold one for its menu; importing and templates are behind the "…". Back brings them back where you left them.
-- On a phone a comment, the speaker notes and a deck's new name are written in a sheet over the slide, and comments and versions are a page of their own.
+- On a phone a comment, the speaker notes and a deck's new name are written in a sheet over the slide, and comments and versions are a page of their own. A tap on a comment goes to its slide, a tap on a version compares it, and the bar there keeps a version under a name you give it.
+- An empty title or text box says "Tap to add title" under a finger.
 
 ## 0.2.0
 

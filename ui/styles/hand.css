@@ -199,26 +199,25 @@
   --doc-slide-padding: 26px 0 0;
 }
 
-/* The bar's own: the words asked with, and the format of what is selected. */
-.slides-ask {
+/* The bar's own: the words asked with or a version's name, and the format of what is selected. */
+.slides-bar-field {
   flex: 1;
   min-width: 0;
   height: 100%;
   margin-inline: -3px;
   padding: 0 16px;
   border: 0;
-  outline: none;
   background: none;
   color: var(--matter-text);
   font: inherit;
 }
-/* The field is the pill itself, so its ring is the pill's. */
-[data-hand] :scope .slides-ask:focus-visible {
+/* The field is the pill itself, so its ring is the pill's: the kit draws it for its search alone. */
+[data-hand] :scope .slides-bar-field:focus-visible {
   outline: none;
   border-radius: var(--matter-radius-pill);
   box-shadow: var(--matter-focus-ring);
 }
-.slides-ask::placeholder {
+.slides-bar-field::placeholder {
   color: var(--matter-text-secondary);
 }
 .slides-format-row {
@@ -277,32 +276,43 @@
   padding: 8px var(--matter-gutter) 16px;
 }
 [data-hand] :scope .slides-comment-open {
-  padding: 12px 0;
+  padding: 12px 0 0;
+}
+[data-hand] :scope .slides-comment-open:active {
+  opacity: 0.7;
 }
 [data-hand] :scope .slides-comment[data-picked] {
   background: none;
 }
-[data-hand] :scope :is(.slides-comment-body, .slides-version-why) {
+/* The versions are rows from edge to edge. */
+[data-hand] :scope .slides-versions {
+  margin-inline: calc(-1 * var(--matter-gutter));
+}
+[data-hand] :scope .slides-comment-body {
   font-size: var(--matter-size-body);
 }
 [data-hand]
   :scope
-  :is(
-    .slides-comment-where,
-    .slides-comment-by,
-    .slides-version-meta,
-    .slides-version-n,
-    .slides-panel-count,
-    .slides-panel-empty
-  ) {
+  :is(.slides-comment-where, .slides-comment-by, .slides-panel-count, .slides-panel-empty) {
   color: var(--matter-text-secondary);
   font-size: var(--matter-size-small);
 }
+/* What can be done with a comment: quiet words, each a target of its full height. */
 [data-hand] :scope .slides-comment-acts {
-  padding: 0 0 12px;
+  gap: 0 20px;
+  padding: 0;
 }
-[data-hand] :scope .slides-version {
-  padding: 12px 0;
+[data-hand] :scope .slides-comment-acts .slides-writing {
+  padding-block: 8px 12px;
+}
+[data-hand] :scope .slides-comment-acts > button {
+  min-width: 0;
+  min-height: var(--matter-target);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--matter-text-secondary);
+  font-size: var(--matter-size-small);
 }
 
 /* ━━ The slide show ━━ */

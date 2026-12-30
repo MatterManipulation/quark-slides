@@ -16,7 +16,14 @@ import {
   WindowDock,
   type WindowLead,
 } from "@matter/ui";
-import { type ReactNode, useContext, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type ReactNode,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { createPortal } from "react-dom";
 import type { EditorSnapshot } from "../../engine/core/src/contracts/index.ts";
 import type { DeckRecord, Region } from "../../src/model.js";
@@ -54,6 +61,7 @@ export function HandDeck({
   slides,
   said,
   panel,
+  versions,
   over,
   drawing,
   setDrawing,
@@ -73,6 +81,8 @@ export function HandDeck({
   said: ReactNode;
   /** Comments and versions; `show` brings the slide shown back over them, alone. */
   panel(show: () => void): ReactNode;
+  /** Versions show there, not comments. */
+  versions: boolean;
   over(box: SlideBox): ReactNode;
   drawing: boolean;
   setDrawing(drawing: boolean): void;
@@ -103,7 +113,11 @@ export function HandDeck({
   const [sheet, setSheet] = useState<"notes" | "rename" | "delete">();
   const [box, setBox] = useState<{ readonly width: number; readonly height: number }>();
   const column = useRef<HTMLOListElement>(null);
-  const end = useContext(EndPageContext);
+  const { at: end, setVersions } = useContext(EndPageContext);
+  useEffect(() => {
+    setVersions(versions);
+    return () => setVersions(false);
+  }, [versions, setVersions]);
   const { picked } = useSidebar();
   const inSight = useWindowInSight();
   // Marking a part and comparing are done on one slide.
@@ -157,7 +171,7 @@ export function HandDeck({
       },
     ],
     slides.length === 0
-      ? [{ label: "Add a slide", icon: "add", onSelect: acts.addSlide }]
+      ? []
       : [
           {
             label: selected ? "Comment on what is selected" : "Comment on this slide",
@@ -237,12 +251,10 @@ export function HandDeck({
     ],
   ];
 
-  const present: WindowLead = {
-    label: "Present",
-    icon: "run",
-    onSelect: () => acts.present(here()?.id),
-    ...(slides.length === 0 ? { disabled: "This deck has no slides yet" } : {}),
-  };
+  const present: WindowLead =
+    slides.length === 0
+      ? { label: "Add a slide", icon: "add", onSelect: acts.addSlide }
+      : { label: "Present", icon: "run", onSelect: () => acts.present(here()?.id) };
   const dock = drawing ? (
     <WindowDock
       label="Comment on a part"
@@ -439,7 +451,7 @@ function Ask({
         }
       >
         <input
-          className="slides-ask"
+          className="slides-bar-field"
           aria-label="Ask for a change"
           placeholder="Ask for a change"
           enterKeyHint="send"

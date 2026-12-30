@@ -184,6 +184,13 @@ function CommentCard({
   const resolving = useCall(Decks.setCommentStatus);
   const [writing, setWriting] = useState(false);
   const at = Date.parse(comment.at);
+  const whose = (
+    <span className="slides-comment-by">
+      {byWhom(comment.by)}
+      {Number.isFinite(at) && <time dateTime={comment.at}> · {relativeTime(at, now)}</time>}
+      {onShow && ` · ${number === undefined ? "A deleted slide" : `Slide ${number}`}`}
+    </span>
+  );
   return (
     <li
       className="slides-comment"
@@ -193,18 +200,22 @@ function CommentCard({
       <button
         type="button"
         className="slides-comment-open"
-        onClick={onPick}
+        onClick={() => {
+          onPick();
+          if (number !== undefined) onShow?.();
+        }}
         aria-current={picked || undefined}
       >
-        <span className="slides-comment-where">
-          {number === undefined ? "A deleted slide" : `Slide ${number}`}
-          {comment.thing ? " · a thing on it" : comment.region ? " · a part of it" : ""}
-        </span>
+        {onShow ? (
+          whose
+        ) : (
+          <span className="slides-comment-where">
+            {number === undefined ? "A deleted slide" : `Slide ${number}`}
+            {comment.thing ? " · a thing on it" : comment.region ? " · a part of it" : ""}
+          </span>
+        )}
         <span className="slides-comment-body">{comment.body}</span>
-        <span className="slides-comment-by">
-          {byWhom(comment.by)}
-          {Number.isFinite(at) && <time dateTime={comment.at}> · {relativeTime(at, now)}</time>}
-        </span>
+        {!onShow && whose}
       </button>
       {comment.gluons && comment.gluons.length > 0 && <CommentGluons gluons={comment.gluons} />}
       {comment.replies.length > 0 && (
@@ -217,7 +228,7 @@ function CommentCard({
           ))}
         </ol>
       )}
-      {picked && (
+      {(picked || onShow) && (
         <div className="slides-comment-acts">
           {writing ? (
             <Writing
@@ -234,11 +245,6 @@ function CommentCard({
             />
           ) : (
             <>
-              {onShow && number !== undefined && (
-                <Button size="xs" onClick={onShow}>
-                  Go to slide
-                </Button>
-              )}
               <Button size="xs" onClick={() => setWriting(true)}>
                 Reply
               </Button>

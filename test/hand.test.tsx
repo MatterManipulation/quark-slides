@@ -13,6 +13,7 @@ import { Decks } from "../src/service.js";
 import { DeckPlace } from "../ui/DeckPlace.js";
 import { DecksPlace } from "../ui/DecksPlace.js";
 import { followFinger } from "../ui/hand/finger.js";
+import { HandLayout } from "../ui/hand/HandLayout.js";
 import { PresentPlace } from "../ui/Present.js";
 import { views } from "../ui/views.js";
 
@@ -24,11 +25,6 @@ vi.mock("../ui/fonts.js", () => ({
 }));
 vi.mock("../ui/painter.js", () => ({
   paintedSlide: async () => document.createElementNS("http://www.w3.org/2000/svg", "svg"),
-}));
-// The kit's test frame is a compact page's; that a finger is on it is said here.
-vi.mock("@matter/ui", async (original) => ({
-  ...(await original<typeof import("@matter/ui")>()),
-  useInHand: () => true,
 }));
 
 const IN = 914_400;
@@ -117,7 +113,11 @@ const settle = async () => {
 /** `place` in the hand, over a deck of `count` slides. */
 async function inHand(
   place: (client: ReturnType<typeof testClient>) => ReactNode,
-  { deck = record(), count = 3, comments = [] as CommentRecord[] } = {},
+  {
+    deck = record(),
+    count = 3,
+    commentsOn = (_slides: readonly string[]): CommentRecord[] => [],
+  } = {},
 ) {
   const bytes = deckOf(count);
   vi.stubGlobal("fetch", async () => new Response(bytes.slice()));
@@ -126,10 +126,10 @@ async function inHand(
   port.on(Decks.preview, () => new Promise<never>(() => {}));
   port.on(Decks.versionMarks, () => ({}));
   port.on(Decks.comment, () => new Promise<never>(() => {}));
-  port.set(Decks.state, { decks: [deck], comments });
+  port.set(Decks.state, { decks: [deck], comments: commentsOn(slideIds(bytes)) });
   port.set(Decks.deck, { epoch: "e1", revision: 0, changes: [] }, { deck: "d1" });
   const client = testClient({ fileUrl: (path) => `http://deck${path}` });
-  const frame = testFrame({ compact: true });
+  const frame = testFrame({ hand: true });
   const peers = testPeers([{ name: "Here", port }], { views });
   await act(async () => root.render(peers.window(frame.wrap(place(client))).element));
   await settle();
@@ -201,6 +201,56 @@ it("asking for a change comments on the slide the person is at and hands the dec
     { deck: "d1", seen: "a1", to: "agent", selected: { slide: slides[2] } },
   ]);
   expect(field()?.value).toBe("");
+});
+
+/** The deck in its layout, whose page beside has the comments and versions. */
+const laidOut = (client: ReturnType<typeof testClient>) => (
+  <HandLayout client={client} place={{ view: "deck", params: { id: "d1" } }}>
+    {deckPlace(client)}
+  </HandLayout>
+);
+const named = (name: string) =>
+  [...document.querySelectorAll("button")].find(
+    (each) => (each.getAttribute("aria-label") ?? each.textContent ?? "").trim() === name,
+  );
+
+it("a tap on a comment has its slide alone, and Resolve is under its words", async () => {
+  const { port } = await inHand(laidOut, {
+    commentsOn: (slides) => [
+      {
+        ...{ id: "c1", deck: "d1", slide: slides[2] ?? "", body: "Say how many", at },
+        ...{ version: 1, by: "person", status: "open", replies: [] },
+      },
+    ],
+  });
+  port.on(Decks.setCommentStatus, () => new Promise<never>(() => {}));
+  await press(document.querySelector(".slides-comment-open"));
+  await settle();
+  expect(alone()).toBe("Slide 3 of 3");
+  await press(named("Resolve"));
+  expect(port.callsOf(Decks.setCommentStatus)).toEqual([{ comment: "c1", status: "resolved" }]);
+});
+
+it("the versions are rows whose tap compares, with the bar keeping one by name", async () => {
+  const { port } = await inHand(laidOut);
+  port.on(Decks.saveVersion, () => new Promise<never>(() => {}));
+  expect(document.querySelector('input[aria-label="What this version is"]')).toBeNull();
+  await press(
+    [...document.querySelectorAll(".slides-panel-tabs label")]
+      .find((each) => each.textContent === "Versions")
+      ?.querySelector("input"),
+  );
+  await settle();
+  const name = document.querySelector<HTMLInputElement>('input[aria-label="What this version is"]');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(name, "Spring");
+    name?.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await press(named("Keep version"));
+  expect(port.callsOf(Decks.saveVersion)).toEqual([{ deck: "d1", note: "Spring" }]);
+  await press(document.querySelector(".matter-hand-row button"));
+  await settle();
+  expect(document.querySelector(".slides-live[data-comparing]")).not.toBeNull();
 });
 
 it("a deck no agent made has no field to ask in", async () => {

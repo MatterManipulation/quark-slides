@@ -1,17 +1,25 @@
 import type { LayoutProps } from "@matter/sdk/window";
 import { SidebarLayout, useInHand, useSidebar } from "@matter/ui";
-import { createContext, type ReactNode, useState } from "react";
+import { createContext, type ReactNode, useMemo, useState } from "react";
 import { DecksPlace } from "../DecksPlace.js";
 import type { views } from "../views.js";
+import { KeepDock } from "./KeepDock.js";
 
-/** Where the open deck draws its comments and versions: the page beside it. */
-export const EndPageContext = createContext<HTMLElement | null>(null);
+/** The page beside the open deck. */
+export const EndPageContext = createContext<{
+  /** Where the deck draws its comments and versions. */
+  readonly at: HTMLElement | null;
+  /** Says whether the versions show there, whose bar keeps one. */
+  setVersions(shown: boolean): void;
+}>({ at: null, setVersions: () => {} });
 
 /** Slides in the hand: the decks are a page that stays, and the deck, its show or its presenter
  * view the page over it, with comments and versions beside a deck. At the desk each place is the
  * window, as it draws itself. */
 export function HandLayout({ client, place, children }: LayoutProps<typeof views>) {
-  const [end, setEnd] = useState<HTMLElement | null>(null);
+  const [at, setAt] = useState<HTMLElement | null>(null);
+  const [versions, setVersions] = useState(false);
+  const end = useMemo(() => ({ at, setVersions }), [at]);
   if (!useInHand()) return children;
   const decks = <DecksPlace client={client} params={{}} />;
   const item = <Item list={place.view === "decks"}>{children}</Item>;
@@ -20,8 +28,14 @@ export function HandLayout({ client, place, children }: LayoutProps<typeof views
       {place.view === "deck" ? (
         <SidebarLayout
           sidebar={decks}
-          endPanel={<div ref={setEnd} />}
+          endPanel={
+            <>
+              <div ref={setAt} />
+              {versions && <KeepDock key={place.params.id} deck={place.params.id} />}
+            </>
+          }
           endPanelLabel="Comments and versions"
+          endPanelIcon="conversation"
         >
           {item}
         </SidebarLayout>

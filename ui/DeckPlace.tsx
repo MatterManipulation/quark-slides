@@ -79,40 +79,53 @@ export function DeckPlace(props: Props) {
   useWindowName(deck?.name);
   // Here, which outlasts the deck its own act removes.
   const removing = useCall(Decks.remove);
+  const { showList } = useSidebar();
+  const leave = () => {
+    showList();
+    navigate("decks", {});
+  };
   const remove = async () => {
     const ran = await removing.run({ deck: params.id });
-    if (ran.ok) navigate("decks", {});
+    if (ran.ok) leave();
     return ran.ok ? undefined : ran.problem;
   };
   if (!deck)
     return (
       <ListState className="slides-gone">
         That deck isn't in Slides.
-        <Button size="sm" onClick={() => navigate("decks", {})}>
+        <Button size="sm" onClick={leave}>
           All decks
         </Button>
       </ListState>
     );
   return (
-    <Opening key={deck.id} {...props} deck={deck} comments={library.comments} remove={remove} />
+    <Opening
+      key={deck.id}
+      {...props}
+      deck={deck}
+      comments={library.comments}
+      remove={remove}
+      leave={leave}
+    />
   );
 }
 
 type Removing = {
   /** Deletes the deck and goes to the decks, or answers why it couldn't. */
   remove(): Promise<{ message: string; guidance?: string } | undefined>;
+  /** Goes to the decks. */
+  leave(): void;
 };
 
 function Opening(
   props: Props & Removing & { deck: DeckRecord; comments: readonly CommentRecord[] },
 ) {
-  const navigate = useNavigate<typeof views>();
   const opening = useOpenDeck(props.client, props.deck.id, 0);
   if (opening.kind === "failed")
     return (
       <ListState className="slides-gone" tone="danger">
         {opening.problem.message}
-        <Button size="sm" onClick={() => navigate("decks", {})}>
+        <Button size="sm" onClick={props.leave}>
           All decks
         </Button>
       </ListState>
@@ -493,6 +506,7 @@ function Workspace({
               </div>
             );
           }}
+          versions={panel === "versions"}
           over={over}
           drawing={drawing}
           setDrawing={setDrawing}

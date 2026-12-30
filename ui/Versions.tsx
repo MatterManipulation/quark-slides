@@ -1,12 +1,15 @@
 import { useCall } from "@matter/sdk/window";
 import {
+  ActionMenu,
   Button,
+  HandRow,
   Icon,
   ListState,
   ProblemNotice,
   relativeTime,
   TextField,
   Tooltip,
+  useActionMenu,
   useInHand,
   useNow,
 } from "@matter/ui";
@@ -28,8 +31,11 @@ const WHY: Readonly<Record<VersionRecord["reason"], string>> = {
 export const said = <P extends { readonly code?: string }>(problem: P | undefined) =>
   problem?.code === "DECLINED" ? undefined : problem;
 
+const byWhom = ({ by }: VersionRecord) => (by === "person" ? "You" : by);
+
 /** The deck's kept versions, newest first, each with the slides it changed: compare one with
- * the slide shown, restore one (it asks), or keep the deck as it is now. */
+ * the slide shown, restore one (it asks), or keep the deck as it is now (in the hand from the
+ * bar, `KeepDock`). */
 export function Versions({
   deck,
   comparing,
@@ -45,6 +51,29 @@ export function Versions({
   const now = useNow();
   const hand = useInHand();
   const versions = [...deck.versions].reverse();
+  if (hand)
+    return (
+      <div className="slides-versions">
+        <ProblemNotice problem={said(restoring.problem)} />
+        {versions.length === 0 ? (
+          <ListState>No versions kept yet</ListState>
+        ) : (
+          versions.map((version, at) => (
+            <VersionRow
+              key={version.n}
+              version={version}
+              now={now}
+              onCompare={() => onCompare(version.n)}
+              onRestore={
+                at === 0
+                  ? undefined
+                  : () => void restoring.run({ deck: deck.id, version: version.n })
+              }
+            />
+          ))
+        )}
+      </div>
+    );
   return (
     <div className="slides-versions">
       <form
@@ -89,7 +118,7 @@ export function Versions({
                   <span className="slides-version-why">{version.note ?? WHY[version.reason]}</span>
                 </div>
                 <div className="slides-version-meta">
-                  {version.by === "person" ? "You" : version.by}
+                  {byWhom(version)}
                   {Number.isFinite(when) && (
                     <time dateTime={version.at}> · {relativeTime(when, now)}</time>
                   )}
@@ -109,12 +138,10 @@ export function Versions({
                       aria-label={
                         comparing === version.n ? "Stop comparing" : `Compare v${version.n}`
                       }
-                      icon={hand ? undefined : <Icon name="splitVertical" />}
+                      icon={<Icon name="splitVertical" />}
                       active={comparing === version.n}
                       onClick={() => onCompare(comparing === version.n ? undefined : version.n)}
-                    >
-                      {hand && "Compare"}
-                    </Button>
+                    />
                   </Tooltip>
                   {!latest && (
                     <Tooltip label={`Make the deck v${version.n} again; it asks first`}>
@@ -135,6 +162,61 @@ export function Versions({
           })}
         </ol>
       )}
+    </div>
+  );
+}
+
+/** A version in the hand: a tap compares it, and Restore is in its menu. */
+function VersionRow({
+  version,
+  now,
+  onCompare,
+  onRestore,
+}: {
+  version: VersionRecord;
+  now: number;
+  onCompare(): void;
+  /** Nothing for the latest, which the deck is. */
+  onRestore: (() => void) | undefined;
+}) {
+  const menu = useActionMenu({ disabled: !onRestore });
+  const when = Date.parse(version.at);
+  const name = version.note ?? WHY[version.reason];
+  return (
+    <div {...menu.target}>
+      <HandRow
+        name={name}
+        line={[
+          `v${version.n}`,
+          byWhom(version),
+          ...(Number.isFinite(when) ? [relativeTime(when, now)] : []),
+        ].join(" · ")}
+        onClick={onCompare}
+        end={
+          onRestore && (
+            <Button
+              {...menu.button}
+              variant="ghost"
+              aria-label={`Options for v${version.n}`}
+              icon={<Icon name="more" />}
+            />
+          )
+        }
+      />
+      <ActionMenu
+        menu={menu}
+        label={`Options for v${version.n}`}
+        name={name}
+        detail={`v${version.n}`}
+        groups={[
+          [
+            { label: "Compare", icon: "splitVertical", onSelect: onCompare },
+            ...(onRestore
+              ? [{ label: "Restore…", icon: "history" as const, onSelect: onRestore }]
+              : []),
+          ],
+        ]}
+      />
     </div>
   );
 }
