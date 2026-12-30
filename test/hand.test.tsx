@@ -292,6 +292,32 @@ it("words begun on a slide alone aren't written over from the column", async () 
   await write(field(), "");
 });
 
+it("a request erased, or sent, leaves the field to the slide in sight", async () => {
+  const { port, slides } = await inHand(deckPlace, { deck: record({ agent }) });
+  port.on(Decks.comment, ({ deck, slide, body }) => ({
+    ...{ id: "c1", deck, slide, body, at },
+    ...{ version: 1, by: "person", status: "open" as const, replies: [] },
+  }));
+  port.on(Decks.handOff, () => {});
+  await act(async () => field()?.focus());
+  await write(field(), "Shorter");
+  // Erased and written anew at another slide, without leaving the field.
+  let layout = scrolledTo(2);
+  await write(field(), "");
+  await write(field(), "Bluer");
+  layout.mockRestore();
+  // Sent from another slide than its own, it leaves the next one to that.
+  layout = scrolledTo(1);
+  await send();
+  await write(field(), "Warmer");
+  await send();
+  layout.mockRestore();
+  expect(port.callsOf(Decks.comment)).toEqual([
+    { deck: "d1", slide: slides[2], body: "Bluer" },
+    { deck: "d1", slide: slides[1], body: "Warmer" },
+  ]);
+});
+
 it("Back keeps a comment begun, words and place, until it is sent or cancelled", async () => {
   const { frame } = await inHand(deckPlace);
   await choose(frame, "Comment on this slide");

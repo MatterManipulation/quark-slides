@@ -169,8 +169,8 @@ export function HandDeck({
   /** The slide the words in the bar are about: the one alone, or the one they were begun at. */
   const [asking, setAsking] = useState<string>();
   const asked = !single && slides.some(({ id }) => id === asking) ? asking : slides[current]?.id;
-  /** The field is about to be written in: with nothing in it, what is begun on the slide the
-   * person is at comes first. */
+  /** The field is about to be written in, or is empty again: with nothing in it, it is about the
+   * slide the person is at, and what is begun there comes first. */
   const askHere = () => {
     if (single || !begunAt(askKey(deck.id, asked))) setAsking(here()?.id);
   };
@@ -468,7 +468,7 @@ function Ask({
   deck: DeckRecord;
   /** The slide the words are about. */
   slide: string | undefined;
-  /** The person is at the field. */
+  /** The person is at the field, or it is empty again. */
   begin(): void;
   /** They write in it: the words are about that slide, wherever the person goes. */
   stay(): void;
@@ -483,6 +483,7 @@ function Ask({
     const made = await commenting.run({ deck: deck.id, slide, body });
     if (!made.ok) return;
     write("");
+    begin();
     await send({ slide });
   };
   return (
@@ -509,8 +510,10 @@ function Ask({
           value={words}
           onFocus={begin}
           onChange={(event) => {
-            stay();
-            write(event.currentTarget.value);
+            const now = event.currentTarget.value;
+            write(now);
+            if (now) stay();
+            else begin();
           }}
         />
       </WindowDock>
