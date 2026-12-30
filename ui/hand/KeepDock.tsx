@@ -1,12 +1,12 @@
 import { useCall } from "@matter/sdk/window";
 import { ProblemNotice, WindowDock } from "@matter/ui";
-import { useState } from "react";
 import { Decks } from "../../src/service.js";
+import { useDraft } from "./drafts.js";
 
 /** The bar of a deck's versions: keeps the deck as it is now, under a name if one is given. */
 export function KeepDock({ deck }: { deck: string }) {
   const keeping = useCall(Decks.saveVersion);
-  const [note, setNote] = useState("");
+  const [note, setNote] = useDraft(`version/${deck}`);
   const keep = async () => {
     const words = note.trim();
     const kept = await keeping.run({ deck, ...(words ? { note: words } : {}) });

@@ -4,6 +4,7 @@ import { createContext, type ReactNode, useMemo, useState } from "react";
 import { DecksPlace } from "../DecksPlace.js";
 import type { views } from "../views.js";
 import { KeepDock } from "./KeepDock.js";
+import { SeenContext } from "./still.js";
 
 /** The page beside the open deck. */
 export const EndPageContext = createContext<{
@@ -21,7 +22,11 @@ export function HandLayout({ client, place, children }: LayoutProps<typeof views
   const [versions, setVersions] = useState(false);
   const end = useMemo(() => ({ at, setVersions }), [at]);
   if (!useInHand()) return children;
-  const decks = <DecksPlace client={client} params={{}} />;
+  const decks = (
+    <Behind>
+      <DecksPlace client={client} params={{}} />
+    </Behind>
+  );
   const item = <Item list={place.view === "decks"}>{children}</Item>;
   return (
     <EndPageContext.Provider value={end}>
@@ -44,6 +49,12 @@ export function HandLayout({ client, place, children }: LayoutProps<typeof views
       )}
     </EndPageContext.Provider>
   );
+}
+
+/** The decks, which know whether the deck is open over them. */
+function Behind({ children }: { children: ReactNode }) {
+  const { collapsed } = useSidebar();
+  return <SeenContext.Provider value={!collapsed}>{children}</SeenContext.Provider>;
 }
 
 /** The page over the decks. With no deck picked it has nothing, but for a window opened at the

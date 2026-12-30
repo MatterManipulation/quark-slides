@@ -14,6 +14,7 @@ import {
 import { useState } from "react";
 import type { CommentRecord, HeldGluons, Region } from "../src/model.js";
 import { Decks } from "../src/service.js";
+import { useDraft } from "./hand/drafts.js";
 import type { SlideBox } from "./Stage.js";
 
 /** Where a comment points on its slide, in points. */
@@ -138,10 +139,12 @@ export function Comments({
 export function Drafting({
   deck,
   draft: { slide, anchor },
+  kept,
   close,
 }: {
   deck: string;
   draft: Draft;
+  kept?: Kept;
   close(): void;
 }) {
   const commenting = useCall(Decks.comment);
@@ -156,6 +159,7 @@ export function Drafting({
       }
       busy={commenting.busy}
       problem={commenting.problem}
+      kept={kept}
       onCancel={close}
       onSend={async (body) => {
         const made = await commenting.run({ deck, slide, body, ...anchor });
@@ -182,7 +186,8 @@ function CommentCard({
   const now = useNow();
   const replying = useCall(Decks.reply);
   const resolving = useCall(Decks.setCommentStatus);
-  const [writing, setWriting] = useState(false);
+  const reply = useDraft(`reply/${comment.id}`);
+  const [writing, setWriting] = useState(onShow !== undefined && reply[0] !== "");
   const at = Date.parse(comment.at);
   const whose = (
     <span className="slides-comment-by">
@@ -236,6 +241,7 @@ function CommentCard({
               verb="Reply"
               busy={replying.busy}
               problem={replying.problem}
+              kept={onShow && reply}
               onCancel={() => setWriting(false)}
               onSend={async (body) => {
                 const made = await replying.run({ comment: comment.id, body });
@@ -301,6 +307,9 @@ export function CommentGluons({ gluons }: { gluons: HeldGluons }) {
 /** Who wrote: the person is "You". */
 const byWhom = (by: string) => (by === "person" ? "You" : by);
 
+/** The words of a comment, and how to write them, kept outside the field they are written in. */
+type Kept = ReturnType<typeof useDraft> | undefined;
+
 /** A comment or a reply being written: Enter with Cmd or Ctrl, or the button, sends it. A
  * reply's button says it, so its field's name isn't said above it too. */
 export function Writing({
@@ -308,6 +317,7 @@ export function Writing({
   verb = "Comment",
   busy,
   problem,
+  kept,
   onSend,
   onCancel,
 }: {
@@ -316,10 +326,13 @@ export function Writing({
   verb?: "Comment" | "Reply";
   busy: boolean;
   problem: { message: string; guidance?: string } | undefined;
+  /** In the hand: what is typed outlasts this, until it is sent or Cancel lets it go. */
+  kept?: Kept;
   onSend(body: string): Promise<boolean>;
   onCancel(): void;
 }) {
-  const [body, setBody] = useState("");
+  const own = useState("");
+  const [body, setBody] = kept ?? own;
   const send = async () => {
     if (body.trim() && (await onSend(body.trim()))) setBody("");
   };
@@ -343,7 +356,14 @@ export function Writing({
       />
       <ProblemNotice problem={problem} />
       <div className="slides-writing-acts">
-        <Button size="xs" variant="ghost" onClick={onCancel}>
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={() => {
+            setBody("");
+            onCancel();
+          }}
+        >
           Cancel
         </Button>
         <Button

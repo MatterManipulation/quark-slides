@@ -13,6 +13,7 @@ import { CommentIcon } from "../icons.js";
 import type { OpenDeck } from "../open-deck.js";
 import { type ListedSlide, slideGroups, Thumbnail } from "../SlideList.js";
 import { openComments } from "../words.js";
+import { useStill } from "./still.js";
 
 /** How long a swipe rests before the slide it stopped at is the one shown. */
 const REST_MS = 120;
@@ -34,10 +35,11 @@ function useNear(at: RefObject<HTMLElement | null>) {
   return near;
 }
 
-/** A slide's picture, as wide as its place, drawn while it is near. */
-function Picture({ open, slide }: { open: OpenDeck; slide: ListedSlide }) {
+/** A slide's picture, as wide as its place, drawn while it is near, and not again while `still`. */
+function Picture({ open, slide, still }: { open: OpenDeck; slide: ListedSlide; still: boolean }) {
   const frame = useRef<HTMLSpanElement>(null);
   const near = useNear(frame);
+  const drawn = useStill(slide.key, still);
   return (
     <span ref={frame} className="slides-picture">
       {near && (
@@ -45,7 +47,7 @@ function Picture({ open, slide }: { open: OpenDeck; slide: ListedSlide }) {
           open={open}
           index={slide.index}
           id={slide.id}
-          drawn={slide.key}
+          drawn={drawn}
           hidden={slide.hidden}
         />
       )}
@@ -58,6 +60,8 @@ const ratioOf = (ratio: number) => ({ "--slides-ratio": ratio }) as CSSPropertie
 /** What can be done to a slide from its place in the column. */
 export interface SlideActs {
   comment(slide: ListedSlide): void;
+  /** Puts it before the slide now at `to`, as the desk's drag does. */
+  move(id: string, to: number): void;
   duplicate(id: string): void;
   remove(id: string): void;
 }
@@ -70,6 +74,8 @@ export function Column({
   ratio,
   current,
   away,
+  shown,
+  still,
   at,
   acts,
   onOpen,
@@ -80,14 +86,19 @@ export function Column({
   current: number;
   /** One slide is alone over it. */
   away: boolean;
+  /** Which showing of a slide, by an agent, is the last. */
+  shown: string | undefined;
+  /** One is being edited over it. */
+  still: boolean;
   at: RefObject<HTMLOListElement | null>;
   acts: SlideActs;
   onOpen(index: number): void;
 }) {
   // The slide shown last, or asked for from elsewhere, is in sight.
   useLayoutEffect(() => {
+    void shown;
     if (!away) at.current?.children[current]?.scrollIntoView?.({ block: "nearest" });
-  }, [current, away, at]);
+  }, [current, away, shown, at]);
   return (
     <ol
       ref={at}
@@ -101,7 +112,8 @@ export function Column({
           key={slide.id}
           open={open}
           slide={slide}
-          only={slides.length === 1}
+          last={slides.length - 1}
+          still={still}
           acts={acts}
           onOpen={() => onOpen(slide.index)}
         />
@@ -113,13 +125,16 @@ export function Column({
 function ColumnSlide({
   open,
   slide,
-  only,
+  last,
+  still,
   acts,
   onOpen,
 }: {
   open: OpenDeck;
   slide: ListedSlide;
-  only: boolean;
+  /** Where the last slide is. */
+  last: number;
+  still: boolean;
   acts: SlideActs;
   onOpen(): void;
 }) {
@@ -135,7 +150,7 @@ function ColumnSlide({
         data-arrived={slide.arrived || undefined}
         onClick={onOpen}
       >
-        <Picture open={open} slide={slide} />
+        <Picture open={open} slide={slide} still={still} />
         {slide.comments > 0 && (
           <span className="slides-column-comments" aria-hidden="true">
             <CommentIcon className="slides-glyph-12" />
@@ -155,9 +170,23 @@ function ColumnSlide({
               onSelect: () => acts.comment(slide),
             },
           ],
+          [
+            {
+              label: "Move up",
+              icon: "arrowUp",
+              disabled: slide.index === 0,
+              onSelect: () => acts.move(slide.id, slide.index - 1),
+            },
+            {
+              label: "Move down",
+              icon: "arrowDown",
+              disabled: slide.index === last,
+              onSelect: () => acts.move(slide.id, slide.index + 2),
+            },
+          ],
           ...slideGroups({
             many: false,
-            only,
+            only: last === 0,
             onDuplicate: () => acts.duplicate(slide.id),
             onDelete: () => acts.remove(slide.id),
           }),
@@ -174,6 +203,7 @@ export function Pager({
   slides,
   ratio,
   current,
+  still,
   go,
   children,
 }: {
@@ -181,6 +211,8 @@ export function Pager({
   slides: readonly ListedSlide[];
   ratio: number;
   current: number;
+  /** The one shown is being edited: the pictures wait until it is done. */
+  still: boolean;
   go(index: number): void;
   children: ReactNode;
 }) {
@@ -217,7 +249,7 @@ export function Pager({
           aria-label={`Slide ${slide.index + 1} of ${slides.length}`}
           inert={slide.index !== current}
         >
-          <Picture open={open} slide={slide} />
+          <Picture open={open} slide={slide} still={still} />
           {slide.index === current && children}
         </section>
       ))}

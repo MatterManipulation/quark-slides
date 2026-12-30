@@ -103,6 +103,11 @@ const record = (over: Partial<DeckRecord> = {}): DeckRecord => ({
   ...over,
 });
 
+const commentOn = (slide = ""): CommentRecord => ({
+  ...{ id: "c1", deck: "d1", slide, body: "Say how many", at },
+  ...{ version: 1, by: "person", status: "open", replies: [] },
+});
+
 const settle = async () => {
   for (let i = 0; i < 12; i++)
     await act(async () => {
@@ -146,6 +151,36 @@ const press = (element: Element | null | undefined) =>
     if (!element) throw new Error("nothing to press");
     (element as HTMLElement).click();
   });
+const write = (at: HTMLInputElement | HTMLTextAreaElement | null | undefined, words: string) =>
+  act(async () => {
+    if (!at) throw new Error("no field");
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(at), "value")?.set?.call(at, words);
+    at.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+const enter = async (at: Element | null) => {
+  await act(async () => {
+    at?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+  await settle();
+};
+/** Does what the head's menu calls `label`. */
+const choose = (frame: ReturnType<typeof testFrame>, label: string) =>
+  act(async () => {
+    const act = frame
+      .actions()
+      .more.flat()
+      .find((each) => each.label === label);
+    if (!act || !("onSelect" in act)) throw new Error(`no ${label}`);
+    act.onSelect();
+  });
+/** Scrolls the column to slide `first`, each of them 200 high: jsdom lays nothing out. */
+const scrolledTo = (first: number) =>
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const at = [...(column()?.children ?? [])].indexOf(this);
+    return at < 0 ? new DOMRect(0, 0, 360, 600) : new DOMRect(0, (at - first) * 200, 360, 200);
+  });
+const sheet = () =>
+  document.querySelector<HTMLTextAreaElement>('[role=dialog] textarea[aria-label^="On "]');
 const field = () => host.querySelector<HTMLInputElement>('input[aria-label="Ask for a change"]');
 
 it("a deck is its slides under each other, with no toolbar, strip or notes round them", async () => {
@@ -181,19 +216,8 @@ it("asking for a change comments on the slide the person is at and hands the dec
   }));
   port.on(Decks.handOff, () => {});
   await press(column()?.children[2]?.querySelector("button"));
-  const asked = field();
-  if (!asked) throw new Error("no field");
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
-      asked,
-      "Shorter, please",
-    );
-    asked.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await act(async () => {
-    asked.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-  });
-  await settle();
+  await write(field(), "Shorter, please");
+  await enter(field());
   expect(port.callsOf(Decks.comment)).toEqual([
     { deck: "d1", slide: slides[2], body: "Shorter, please" },
   ]);
@@ -201,6 +225,79 @@ it("asking for a change comments on the slide the person is at and hands the dec
     { deck: "d1", seen: "a1", to: "agent", selected: { slide: slides[2] } },
   ]);
   expect(field()?.value).toBe("");
+});
+
+it("the slide in sight is the one commented on and the one the agent is told of", async () => {
+  const { port, frame, slides } = await inHand(deckPlace, {
+    deck: record({ agent }),
+    commentsOn: (slides) => [commentOn(slides[0])],
+  });
+  port.on(Decks.comment, () => new Promise<never>(() => {}));
+  port.on(Decks.handOff, () => {});
+  const layout = scrolledTo(1);
+  await choose(frame, "Hand to agent");
+  expect(port.callsOf(Decks.handOff)).toMatchObject([{ selected: { slide: slides[1] } }]);
+  await choose(frame, "Comment on this slide");
+  await write(sheet(), "Name the harbour");
+  await press(named("Comment"));
+  expect(port.callsOf(Decks.comment)).toEqual([
+    { deck: "d1", slide: slides[1], body: "Name the harbour" },
+  ]);
+  layout.mockRestore();
+  await press(named("Cancel"));
+});
+
+it("words begun for the agent stay with their slide, whatever the bar does meanwhile", async () => {
+  const { port, frame, slides } = await inHand(deckPlace, { deck: record({ agent }) });
+  port.on(Decks.comment, () => new Promise<never>(() => {}));
+  await write(field(), "Shorter");
+  await choose(frame, "Comment on a part");
+  expect(field()).toBeNull();
+  await act(async () => frame.back());
+  expect(field()?.value).toBe("Shorter");
+  // Another slide has words of its own, and these are still about the first.
+  await press(column()?.children[2]?.querySelector("button"));
+  expect(field()?.value).toBe("");
+  await act(async () => frame.back());
+  await press(column()?.children[0]?.querySelector("button"));
+  await enter(field());
+  expect(port.callsOf(Decks.comment)).toEqual([{ deck: "d1", slide: slides[0], body: "Shorter" }]);
+  await write(field(), "");
+});
+
+it("Back keeps a comment begun, words and place, until it is sent or cancelled", async () => {
+  const { frame } = await inHand(deckPlace);
+  await choose(frame, "Comment on this slide");
+  await write(sheet(), "Name the harbour");
+  await act(async () => frame.back());
+  expect(sheet()).toBeNull();
+  await choose(frame, "Comment on this slide");
+  expect(sheet()?.value).toBe("Name the harbour");
+  await press(named("Cancel"));
+  await choose(frame, "Comment on this slide");
+  expect(sheet()?.value).toBe("");
+});
+
+it("each time an agent shows a slide the column goes to it, also the one shown last", async () => {
+  const went: Element[] = [];
+  Element.prototype.scrollIntoView = function (this: Element) {
+    went.push(this);
+  };
+  const { port, slides } = await inHand(deckPlace);
+  const show = async (id: string) => {
+    went.length = 0;
+    await act(async () =>
+      port.set(
+        Decks.deck,
+        { epoch: "e1", revision: 0, changes: [], show: { slide: slides[0] ?? "", id } },
+        { deck: "d1" },
+      ),
+    );
+    await settle();
+    return went.includes(column()?.children[0] as Element);
+  };
+  expect(await show("s1")).toBe(true);
+  expect(await show("s2")).toBe(true);
 });
 
 /** The deck in its layout, whose page beside has the comments and versions. */
@@ -216,12 +313,7 @@ const named = (name: string) =>
 
 it("a tap on a comment has its slide alone, and Resolve is under its words", async () => {
   const { port } = await inHand(laidOut, {
-    commentsOn: (slides) => [
-      {
-        ...{ id: "c1", deck: "d1", slide: slides[2] ?? "", body: "Say how many", at },
-        ...{ version: 1, by: "person", status: "open", replies: [] },
-      },
-    ],
+    commentsOn: (slides) => [commentOn(slides[2])],
   });
   port.on(Decks.setCommentStatus, () => new Promise<never>(() => {}));
   await press(document.querySelector(".slides-comment-open"));
@@ -241,11 +333,7 @@ it("the versions are rows whose tap compares, with the bar keeping one by name",
       ?.querySelector("input"),
   );
   await settle();
-  const name = document.querySelector<HTMLInputElement>('input[aria-label="What this version is"]');
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(name, "Spring");
-    name?.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  await write(document.querySelector('input[aria-label="What this version is"]'), "Spring");
   await press(named("Keep version"));
   expect(port.callsOf(Decks.saveVersion)).toEqual([{ deck: "d1", note: "Spring" }]);
   await press(document.querySelector(".matter-hand-row button"));

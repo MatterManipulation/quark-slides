@@ -36,6 +36,7 @@ import type { ListedSlide } from "../SlideList.js";
 import { type SlideBox, Stage } from "../Stage.js";
 import { VersionSlide } from "../version-view.js";
 import { openComments } from "../words.js";
+import { commentKey, useDraft } from "./drafts.js";
 import { EndPageContext } from "./HandLayout.js";
 import { Column, Pager } from "./Slides.js";
 import { Whole } from "./Whole.js";
@@ -62,6 +63,7 @@ export function HandDeck({
   said,
   panel,
   versions,
+  shown,
   over,
   drawing,
   setDrawing,
@@ -83,6 +85,8 @@ export function HandDeck({
   panel(show: () => void): ReactNode;
   /** Versions show there, not comments. */
   versions: boolean;
+  /** Which showing of a slide, by an agent, is the last. */
+  shown: string | undefined;
   over(box: SlideBox): ReactNode;
   drawing: boolean;
   setDrawing(drawing: boolean): void;
@@ -96,13 +100,14 @@ export function HandDeck({
     addSlide(): void;
     duplicate(id: string): void;
     remove(id: string): void;
+    move(id: string, to: number): void;
     present(slide?: string, as?: "present" | "presenter"): void;
     exportDeck(): void;
     rename(name: string): void;
     removeDeck(): void;
     replacePicture(): void;
     /** Starts a comment on what is selected, a part of the slide, or the slide. */
-    comment(region?: Region): void;
+    comment(region?: Region, slide?: string): void;
     hearKey(event: KeyboardEvent): boolean;
   };
 }) {
@@ -148,10 +153,15 @@ export function HandDeck({
     });
     return slides[Math.max(0, first)];
   };
+  /** Makes it the editor's slide too, and answers it. */
   const goHere = () => {
     const slide = here();
     if (slide && slide.index !== current) editor.goToSlide(slide.index);
+    return slide?.id;
   };
+  /** The slide the words in the bar are about: the one alone, or the one they were begun at. */
+  const [asking, setAsking] = useState<string>();
+  const asked = !single && slides.some(({ id }) => id === asking) ? asking : slides[current]?.id;
 
   const waiting = slides.reduce((sum, slide) => sum + slide.comments, 0);
   const hand = useHandOff(deck, waiting, slides[current] && { slide: slides[current].id });
@@ -176,10 +186,7 @@ export function HandDeck({
           {
             label: selected ? "Comment on what is selected" : "Comment on this slide",
             icon: "conversation",
-            onSelect: () => {
-              goHere();
-              acts.comment();
-            },
+            onSelect: () => acts.comment(undefined, goHere()),
           },
           {
             label: "Comment on a part",
@@ -228,7 +235,10 @@ export function HandDeck({
               ? { disabled: hand.why }
               : { detail: `${openComments(waiting)} to ${hand.to}` }),
             busy: hand.handing.busy,
-            onSelect: () => void hand.send(),
+            onSelect: () => {
+              const slide = here()?.id;
+              void hand.send(slide ? { slide } : undefined);
+            },
           },
     ],
     [
@@ -286,7 +296,17 @@ export function HandDeck({
       <span role="status">{hand.line}</span>
     </WindowDock>
   ) : deck.agent && !deck.agent.gone && slides.length > 0 ? (
-    <Ask deck={deck} here={here} send={hand.send} present={present} />
+    <Ask
+      deck={deck}
+      slide={asked}
+      begin={() => {
+        const slide = here()?.id;
+        setAsking(slide);
+        return slide;
+      }}
+      send={hand.send}
+      present={present}
+    />
   ) : (
     <WindowDock label="Deck" lead={present} />
   );
@@ -307,6 +327,8 @@ export function HandDeck({
             ratio={ratio}
             current={current}
             away={single}
+            shown={shown}
+            still={selected}
             at={column}
             onOpen={(index) => {
               editor.goToSlide(index);
@@ -315,8 +337,9 @@ export function HandDeck({
             acts={{
               comment: (slide) => {
                 editor.goToSlide(slide.index);
-                setDraft({ slide: slide.id, anchor: null });
+                acts.comment(undefined, slide.id);
               },
+              move: acts.move,
               duplicate: acts.duplicate,
               remove: acts.remove,
             }}
@@ -327,6 +350,7 @@ export function HandDeck({
               slides={slides}
               ratio={ratio}
               current={current}
+              still={selected}
               go={(index) => editor.goToSlide(index)}
             >
               <div className="slides-live" data-comparing={comparing !== undefined || undefined}>
@@ -368,13 +392,7 @@ export function HandDeck({
           }),
           end,
         )}
-      {draft && (
-        <ModalBackdrop onClose={() => setDraft(undefined)}>
-          <ModalPanel width="medium" className="slides-sheet-form" aria-label="Comment">
-            <Drafting deck={deck.id} draft={draft} close={() => setDraft(undefined)} />
-          </ModalPanel>
-        </ModalBackdrop>
-      )}
+      {draft && <CommentSheet deck={deck.id} draft={draft} close={() => setDraft(undefined)} />}
       {sheet === "notes" && (
         <ModalBackdrop onClose={() => setSheet(undefined)}>
           <ModalPanel width="medium" className="slides-sheet-form" aria-label="Speaker notes">
@@ -410,28 +428,45 @@ export function HandDeck({
   );
 }
 
-/** Asks the deck's agent for a change in the person's words: a comment on the slide they are at,
- * handed over at once. */
+/** A comment being written. Back puts the sheet away and keeps what is typed, for the slide's
+ * next comment to go on from. */
+function CommentSheet({ deck, draft, close }: { deck: string; draft: Draft; close(): void }) {
+  const kept = useDraft(commentKey(deck, draft.slide), draft.anchor);
+  return (
+    <ModalBackdrop onClose={close}>
+      <ModalPanel width="medium" className="slides-sheet-form" aria-label="Comment">
+        <Drafting deck={deck} draft={draft} kept={kept} close={close} />
+      </ModalPanel>
+    </ModalBackdrop>
+  );
+}
+
+/** Asks the deck's agent for a change in the person's words: a comment on the slide they were
+ * begun at, handed over at once. */
 function Ask({
   deck,
-  here,
+  slide,
+  begin,
   send,
   present,
 }: {
   deck: DeckRecord;
-  here(): ListedSlide | undefined;
+  /** The slide the words are about. */
+  slide: string | undefined;
+  /** The first of them is typed: answers the slide the person is at. */
+  begin(): string | undefined;
   send: ReturnType<typeof useHandOff>["send"];
   present: WindowLead;
 }) {
   const commenting = useCall(Decks.comment);
-  const [words, setWords] = useState("");
+  const keyOf = (at: string | undefined) => `ask/${deck.id}/${at}`;
+  const [words, write] = useDraft(keyOf(slide));
   const ask = async () => {
-    const slide = here()?.id;
     const body = words.trim();
     if (!slide || !body) return;
     const made = await commenting.run({ deck: deck.id, slide, body });
     if (!made.ok) return;
-    setWords("");
+    write("");
     await send({ slide });
   };
   return (
@@ -457,7 +492,7 @@ function Ask({
           enterKeyHint="send"
           autoComplete="off"
           value={words}
-          onChange={(event) => setWords(event.currentTarget.value)}
+          onChange={(event) => write(event.currentTarget.value, keyOf(words ? slide : begin()))}
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.nativeEvent.isComposing) void ask();
           }}

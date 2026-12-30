@@ -44,6 +44,7 @@ import { useDeckDrop } from "./dropping.js";
 import { useExportDeck } from "./export-deck.js";
 import { FormatBar } from "./FormatBar.js";
 import { HandOff } from "./HandOff.js";
+import { begunAt, commentKey } from "./hand/drafts.js";
 import { HandDeck } from "./hand/HandDeck.js";
 import { CommentIcon, NotesIcon, PresentIcon, RedoIcon, UndoIcon } from "./icons.js";
 import { withMod } from "./keys.js";
@@ -340,12 +341,14 @@ function Workspace({
     if (onKey(event)) event.preventDefault();
   });
   // ---- Comments ---------------------------------------------------------------------------
-  const startComment = (region?: Region) => {
-    if (!currentId) return;
-    const node = selectedNode(snapshot);
+  const startComment = (region?: Region, slide = currentId) => {
+    if (!slide) return;
+    const node = slide === currentId ? selectedNode(snapshot) : undefined;
     const thing = !region && node && pkg ? drawingIdOf(pkg, current, node) : undefined;
-    const anchor: Anchor = region ? { region } : thing ? { thing } : null;
-    setDraft({ slide: currentId, anchor });
+    // In the hand, one begun on the slide goes on where it was.
+    const begun = hand ? begunAt(commentKey(deck.id, slide))?.anchor : undefined;
+    const anchor: Anchor = region ? { region } : thing ? { thing } : (begun ?? null);
+    setDraft({ slide, anchor });
     setPanel("comments");
   };
   const pick = (comment: CommentRecord | undefined) => {
@@ -507,6 +510,7 @@ function Workspace({
             );
           }}
           versions={panel === "versions"}
+          shown={show?.id}
           over={over}
           drawing={drawing}
           setDrawing={setDrawing}
@@ -519,6 +523,7 @@ function Workspace({
             addSlide,
             duplicate: duplicateSlides,
             remove: removeSlides,
+            move,
             present,
             exportDeck,
             rename: async (name) => {
