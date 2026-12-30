@@ -1,0 +1,331 @@
+/* Slides in the hand (`useInHand`): the slides are the page. */
+
+/* ━━ The decks: two covers across, each with its name ━━ */
+[data-hand] :scope .slides-decks {
+  container: none;
+}
+[data-hand] :scope .slides-decks-body {
+  --matter-computer-inset: 0px;
+  gap: 8px;
+  padding: 8px var(--matter-gutter) 16px;
+}
+[data-hand] :scope .slides-deck-grid {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 20px 12px;
+}
+[data-hand] :scope .slides-deck-line {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+[data-hand] :scope .slides-deck-name {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--matter-size-body);
+  font-weight: 500;
+}
+[data-hand] :scope .slides-deck-meta {
+  color: var(--matter-text-secondary);
+  font-size: var(--matter-size-caption);
+}
+[data-hand] :scope .slides-decks-empty {
+  align-items: flex-start;
+  min-height: 0;
+  font-size: var(--matter-size-body);
+}
+
+/* ━━ A deck ━━ */
+.slides-hand {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  /* The slides run under the bar to the screen's edge. */
+  margin-bottom: calc(-1 * var(--matter-bar-room));
+}
+.slides-hand .slides-said-line {
+  min-height: 0;
+}
+.slides-hand .slides-said,
+.slides-hand-line {
+  margin: 0;
+  padding: 8px var(--matter-gutter);
+  color: var(--matter-text-secondary);
+  font-size: var(--matter-size-small);
+}
+.slides-hand-pages {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.slides-column {
+  height: 100%;
+  margin: 0;
+  padding: 0 0 var(--matter-bar-room);
+  overflow-y: auto;
+  list-style: none;
+  container-type: size;
+}
+/* One is alone: the column keeps its place under it. */
+.slides-column[inert] {
+  visibility: hidden;
+}
+.slides-column > li + li {
+  margin-top: 14px;
+}
+.slides-column-slide {
+  position: relative;
+  display: block;
+  /* On its side, a phone shows a slide whole. */
+  width: min(100cqw, (100cqh + var(--matter-bar)) * var(--slides-ratio));
+  margin: 0 auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+}
+.slides-column-slide:focus-visible {
+  outline: 2px solid var(--matter-accent);
+  outline-offset: -2px;
+}
+.slides-picture {
+  display: block;
+  width: 100%;
+  aspect-ratio: var(--slides-ratio);
+  background: var(--matter-sunken);
+}
+.slides-picture .slides-thumb {
+  height: 100%;
+  border-radius: 0;
+  box-shadow: none;
+}
+.slides-column-slide[data-arrived] .slides-thumb {
+  animation: slides-arrived var(--matter-motion-move) var(--matter-ease-out) 2;
+}
+.slides-column-comments {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--matter-radius-pill);
+  background: var(--matter-raised);
+  color: var(--matter-accent);
+  font-size: var(--matter-size-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+/* One slide alone, and the next beside it. */
+.slides-pager {
+  position: absolute;
+  inset: 0 0 var(--matter-bar-room);
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+/* On its side, a slide alone has the whole screen (`useFullPage`). */
+.slides-hand[data-whole] {
+  margin-bottom: 0;
+}
+.slides-hand[data-whole] .slides-pager {
+  bottom: 0;
+}
+
+.slides-pager-page {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  scroll-snap-align: center;
+  scroll-snap-stop: always;
+  container-type: size;
+}
+.slides-pager-page > .slides-picture {
+  width: min(100cqw, 100cqh * var(--slides-ratio));
+}
+.slides-live {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+.slides-live .slides-stage {
+  --doc-slide-padding: 0px;
+}
+.slides-live .slides-surface .pptx-surface__slide,
+.slides-live .slides-surface .pptx-surface__stage {
+  box-shadow: none;
+}
+/* With nothing selected a finger moves over the slides; what is selected takes it. */
+.slides-live .slides-surface:not([data-selected]) .pptx-surface {
+  touch-action: pan-x pan-y;
+}
+/* Words being edited are read, not dragged: small ones would lie under the handles. */
+.slides-live
+  .slides-surface[data-selected="text"]
+  :is(
+    .pptx-surface__handle,
+    .pptx-surface__handle-hit,
+    .pptx-surface__halo:not(.pptx-surface__halo--caret)
+  ) {
+  display: none;
+}
+.slides-pager-page:has(.slides-live[data-comparing]) > .slides-picture {
+  visibility: hidden;
+}
+.slides-live[data-comparing] .slides-compare-label,
+.slides-live[data-comparing] .pptx-surface__stage::before {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  padding: 0 0 6px var(--matter-gutter);
+  color: var(--matter-text-secondary);
+  font-size: var(--matter-size-caption);
+  line-height: 1;
+}
+.slides-live[data-comparing] .pptx-surface__stage::before {
+  content: "Now";
+}
+.slides-live[data-comparing] :is(.slides-stage, .slides-compare) {
+  --doc-slide-padding: 26px 0 0;
+}
+
+/* The bar's own: the words asked with, and the format of what is selected. */
+.slides-ask {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  margin-inline: -3px;
+  padding: 0 16px;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--matter-text);
+  font: inherit;
+}
+/* The field is the pill itself, so its ring is the pill's. */
+[data-hand] :scope .slides-ask:focus-visible {
+  outline: none;
+  border-radius: var(--matter-radius-pill);
+  box-shadow: var(--matter-focus-ring);
+}
+.slides-ask::placeholder {
+  color: var(--matter-text-secondary);
+}
+.slides-format-row {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-around;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.slides-format-row > * {
+  flex: none;
+}
+.slides-format-row svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* What rises: a comment, the notes, a name, the text's colour. */
+.slides-sheet-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.slides-sheet-form > h2 {
+  margin: 0;
+  color: var(--matter-text-strong);
+  font-size: var(--matter-size-title);
+}
+.slides-sheet-form .slides-notes {
+  padding: 0;
+}
+.slides-sheet-form .slides-notes-head {
+  display: none;
+}
+.slides-sheet-form .slides-notes-field {
+  height: 200px;
+}
+.slides-sheet-acts {
+  display: flex;
+  gap: 8px;
+}
+.slides-colours-sheet .slides-colour-row {
+  justify-content: space-between;
+}
+.slides-colours-sheet .slides-colour {
+  width: 28px;
+  height: 36px;
+}
+
+/* Comments and versions, the page beside. */
+[data-hand] :scope .slides-panel {
+  height: auto;
+  overflow: visible;
+  padding: 8px var(--matter-gutter) 16px;
+}
+[data-hand] :scope .slides-comment-open {
+  padding: 12px 0;
+}
+[data-hand] :scope .slides-comment[data-picked] {
+  background: none;
+}
+[data-hand] :scope :is(.slides-comment-body, .slides-version-why) {
+  font-size: var(--matter-size-body);
+}
+[data-hand]
+  :scope
+  :is(
+    .slides-comment-where,
+    .slides-comment-by,
+    .slides-version-meta,
+    .slides-version-n,
+    .slides-panel-count,
+    .slides-panel-empty
+  ) {
+  color: var(--matter-text-secondary);
+  font-size: var(--matter-size-small);
+}
+[data-hand] :scope .slides-comment-acts {
+  padding: 0 0 12px;
+}
+[data-hand] :scope .slides-version {
+  padding: 12px 0;
+}
+
+/* ━━ The slide show ━━ */
+[data-hand] :scope .slides-show {
+  touch-action: none;
+}
+[data-hand] :scope .slides-presenter {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  background: none;
+}
+[data-hand] :scope .slides-presenter-side {
+  padding: 0 var(--matter-gutter);
+}
+[data-hand] :scope .slides-presenter-notes {
+  font-size: var(--matter-size-title);
+}
+[data-hand] :scope :is(.slides-presenter-label, .slides-presenter-quiet) {
+  font-size: var(--matter-size-small);
+}
+[data-hand] :scope .slides-sheet-form .slides-presenter-notes {
+  max-height: 50dvh;
+  touch-action: pan-y;
+}

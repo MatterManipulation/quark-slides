@@ -1,0 +1,226 @@
+import { ActionMenu, useActionMenu } from "@matter/ui";
+import {
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { CommentIcon } from "../icons.js";
+import type { OpenDeck } from "../open-deck.js";
+import { type ListedSlide, slideGroups, Thumbnail } from "../SlideList.js";
+import { openComments } from "../words.js";
+
+/** How long a swipe rests before the slide it stopped at is the one shown. */
+const REST_MS = 120;
+
+/** Whether `at` is in its scroller's sight or a screen from it: what is farther is drawn by
+ * nothing, however long the deck. */
+function useNear(at: RefObject<HTMLElement | null>) {
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const element = at.current;
+    if (!element) return;
+    const watched = new IntersectionObserver(
+      (entries) => setNear(entries.at(-1)?.isIntersecting ?? false),
+      { root: element.closest(".slides-scroll"), rootMargin: "100%" },
+    );
+    watched.observe(element);
+    return () => watched.disconnect();
+  }, [at]);
+  return near;
+}
+
+/** A slide's picture, as wide as its place, drawn while it is near. */
+function Picture({ open, slide }: { open: OpenDeck; slide: ListedSlide }) {
+  const frame = useRef<HTMLSpanElement>(null);
+  const near = useNear(frame);
+  return (
+    <span ref={frame} className="slides-picture">
+      {near && (
+        <Thumbnail
+          open={open}
+          index={slide.index}
+          id={slide.id}
+          drawn={slide.key}
+          hidden={slide.hidden}
+        />
+      )}
+    </span>
+  );
+}
+
+const ratioOf = (ratio: number) => ({ "--slides-ratio": ratio }) as CSSProperties;
+
+/** What can be done to a slide from its place in the column. */
+export interface SlideActs {
+  comment(slide: ListedSlide): void;
+  duplicate(id: string): void;
+  remove(id: string): void;
+}
+
+/** The deck: its slides under each other, as wide as the page. A tap has one alone, a hold its
+ * menu. */
+export function Column({
+  open,
+  slides,
+  ratio,
+  current,
+  away,
+  at,
+  acts,
+  onOpen,
+}: {
+  open: OpenDeck;
+  slides: readonly ListedSlide[];
+  ratio: number;
+  current: number;
+  /** One slide is alone over it. */
+  away: boolean;
+  at: RefObject<HTMLOListElement | null>;
+  acts: SlideActs;
+  onOpen(index: number): void;
+}) {
+  // The slide shown last, or asked for from elsewhere, is in sight.
+  useLayoutEffect(() => {
+    if (!away) at.current?.children[current]?.scrollIntoView?.({ block: "nearest" });
+  }, [current, away, at]);
+  return (
+    <ol
+      ref={at}
+      className="slides-column slides-scroll"
+      aria-label="Slides"
+      inert={away}
+      style={ratioOf(ratio)}
+    >
+      {slides.map((slide) => (
+        <ColumnSlide
+          key={slide.id}
+          open={open}
+          slide={slide}
+          only={slides.length === 1}
+          acts={acts}
+          onOpen={() => onOpen(slide.index)}
+        />
+      ))}
+    </ol>
+  );
+}
+
+function ColumnSlide({
+  open,
+  slide,
+  only,
+  acts,
+  onOpen,
+}: {
+  open: OpenDeck;
+  slide: ListedSlide;
+  only: boolean;
+  acts: SlideActs;
+  onOpen(): void;
+}) {
+  const menu = useActionMenu();
+  const name = `Slide ${slide.index + 1}`;
+  return (
+    <li>
+      <button
+        {...menu.target}
+        type="button"
+        className="slides-column-slide"
+        aria-label={`${name}${slide.hidden ? ", hidden" : ""}${slide.comments ? `, ${openComments(slide.comments)}` : ""}`}
+        data-arrived={slide.arrived || undefined}
+        onClick={onOpen}
+      >
+        <Picture open={open} slide={slide} />
+        {slide.comments > 0 && (
+          <span className="slides-column-comments" aria-hidden="true">
+            <CommentIcon className="slides-glyph-12" />
+            {slide.comments}
+          </span>
+        )}
+      </button>
+      <ActionMenu
+        menu={menu}
+        label={`Options for ${name}`}
+        name={name}
+        groups={[
+          [
+            {
+              label: "Comment on this slide",
+              icon: "conversation",
+              onSelect: () => acts.comment(slide),
+            },
+          ],
+          ...slideGroups({
+            many: false,
+            only,
+            onDuplicate: () => acts.duplicate(slide.id),
+            onDelete: () => acts.remove(slide.id),
+          }),
+        ]}
+      />
+    </li>
+  );
+}
+
+/** One slide alone, as wide as the page, and the next a swipe away: `children`, the live slide,
+ * is in the place of the one shown; the others are pictures. */
+export function Pager({
+  open,
+  slides,
+  ratio,
+  current,
+  go,
+  children,
+}: {
+  open: OpenDeck;
+  slides: readonly ListedSlide[];
+  ratio: number;
+  current: number;
+  go(index: number): void;
+  children: ReactNode;
+}) {
+  const pager = useRef<HTMLDivElement>(null);
+  const resting = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const shown = () => {
+    const at = pager.current;
+    return at?.clientWidth ? Math.round(at.scrollLeft / at.clientWidth) : current;
+  };
+  useLayoutEffect(() => {
+    const at = pager.current;
+    if (at?.clientWidth && Math.round(at.scrollLeft / at.clientWidth) !== current)
+      at.scrollLeft = current * at.clientWidth;
+  }, [current]);
+  const rest = useEffectEvent(() => {
+    if (shown() !== current) go(shown());
+  });
+  useEffect(() => () => clearTimeout(resting.current), []);
+  return (
+    <div
+      ref={pager}
+      className="slides-pager slides-scroll"
+      style={ratioOf(ratio)}
+      onScroll={(event) => {
+        if (event.target !== event.currentTarget) return;
+        clearTimeout(resting.current);
+        resting.current = setTimeout(rest, REST_MS);
+      }}
+    >
+      {slides.map((slide) => (
+        <section
+          key={slide.id}
+          className="slides-pager-page"
+          aria-label={`Slide ${slide.index + 1} of ${slides.length}`}
+          inert={slide.index !== current}
+        >
+          <Picture open={open} slide={slide} />
+          {slide.index === current && children}
+        </section>
+      ))}
+    </div>
+  );
+}

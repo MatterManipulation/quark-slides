@@ -16,6 +16,47 @@ import { openComments as openCommentsWord } from "./words.js";
 
 const WORD = { waiting: "Handed", picked: "Revising", gone: "Gone" } as const;
 
+/** The deck's hand-off as every place that offers it reads it: whom it goes to, why it can't go
+ * yet, where it stands in words, and its two acts. */
+export function useHandOff(
+  deck: DeckRecord,
+  openComments: number,
+  selected: Selection | undefined,
+) {
+  const handing = useCall(Decks.handOff);
+  const taking = useCall(Decks.takeBack);
+  const { handoff } = deck;
+  const unheard = useUnheard(handoff);
+  const agent = deck.agent && !deck.agent.gone ? deck.agent : undefined;
+  return {
+    handing,
+    taking,
+    unheard,
+    to: agent ? agentName(agent) : "Matter's agent",
+    why: openComments === 0 ? "Comment on what should change first" : undefined,
+    // Matter keeps a message for its agent until one runs: past a while unheard, the window
+    // says so in place of the dots, rather than turn them for nothing.
+    line:
+      handoff &&
+      (unheard
+        ? `${whom(handoff.to)} hasn't picked it up yet. Check an agent is set up in Matter, or take it back.`
+        : handoffLine(handoff)),
+    moving:
+      handoff !== undefined &&
+      handoffState(handoff) !== "gone" &&
+      !unheard &&
+      handoff.to?.kind !== "outside",
+    send: (on = selected) =>
+      handing.run({
+        deck: deck.id,
+        seen: deck.agent?.id ?? null,
+        to: agent ? "agent" : "matter",
+        ...(on ? { selected: on } : {}),
+      }),
+    takeBack: () => taking.run({ deck: deck.id }),
+  };
+}
+
 /** Hand to agent, as PDF's: to the agent that made the deck's latest agent version, or Matter's
  * own when it has none or that one is gone, with what is selected and the open comments. While an
  * agent has it, a word in its place and Take back. On small rooms (`compact`), an icon button
@@ -32,8 +73,8 @@ export function HandOff({
   /** An icon with its state as a small mark and its words in a popover: small rooms. */
   compact?: boolean;
 }) {
-  const handing = useCall(Decks.handOff);
-  const taking = useCall(Decks.takeBack);
+  const hand = useHandOff(deck, openComments, selected);
+  const { handing, taking, unheard, to, why, moving } = hand;
   /** The hand-off failure the person put away, or that went by itself. */
   const [dismissed, setDismissed] = useState<unknown>();
   const [popoverOpen, setPopoverOpen] = useState(false);
@@ -49,33 +90,18 @@ export function HandOff({
     },
   );
   const handoff = deck.handoff;
-  const unheard = useUnheard(handoff);
-  const agent = deck.agent && !deck.agent.gone ? deck.agent : undefined;
-  const to = agent ? agentName(agent) : "Matter's agent";
-  const why = openComments === 0 ? "Comment on what should change first" : undefined;
   const sendHandOff = async () => {
-    const ran = await handing.run({
-      deck: deck.id,
-      seen: deck.agent?.id ?? null,
-      to: agent ? "agent" : "matter",
-      ...(selected ? { selected } : {}),
-    });
+    const ran = await hand.send();
     if (ran.ok) setPopoverOpen(false);
   };
   const sendTakeBack = async () => {
-    const ran = await taking.run({ deck: deck.id });
+    const ran = await hand.takeBack();
     if (ran.ok) setPopoverOpen(false);
   };
 
   if (compact) {
     const state = handoff ? handoffState(handoff) : undefined;
-    const line = handoff
-      ? unheard
-        ? `${whom(handoff.to)} hasn't picked it up yet. Check an agent is set up in Matter, or take it back.`
-        : handoffLine(handoff)
-      : (why ?? `Hand the open comments to ${to}`);
-    const moving =
-      handoff !== undefined && state !== "gone" && !unheard && handoff.to?.kind !== "outside";
+    const line = hand.line ?? why ?? `Hand the open comments to ${to}`;
     const statusLabel =
       handoff && state ? (unheard ? "Not picked up yet" : WORD[state]) : "Hand to agent";
     const markState =
@@ -149,12 +175,7 @@ export function HandOff({
 
   if (handoff) {
     const state = handoffState(handoff);
-    // Matter keeps a message for its agent until one runs: past a while unheard, the window
-    // says so in place of the dots, rather than turn them for nothing.
-    const line = unheard
-      ? `${whom(handoff.to)} hasn't picked it up yet. Check an agent is set up in Matter, or take it back.`
-      : handoffLine(handoff);
-    const moving = state !== "gone" && !unheard && handoff.to?.kind !== "outside";
+    const line = hand.line ?? "";
     return (
       <span className="slides-handoff">
         <Tooltip label={line}>

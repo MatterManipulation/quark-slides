@@ -7,6 +7,7 @@ import {
   relativeTime,
   TextField,
   Tooltip,
+  useInHand,
   useNow,
 } from "@matter/ui";
 import { useState } from "react";
@@ -42,6 +43,7 @@ export function Versions({
   const restoring = useCall(Decks.restore);
   const [note, setNote] = useState("");
   const now = useNow();
+  const hand = useInHand();
   const versions = [...deck.versions].reverse();
   return (
     <div className="slides-versions">
@@ -107,10 +109,12 @@ export function Versions({
                       aria-label={
                         comparing === version.n ? "Stop comparing" : `Compare v${version.n}`
                       }
-                      icon={<Icon name="splitVertical" />}
+                      icon={hand ? undefined : <Icon name="splitVertical" />}
                       active={comparing === version.n}
                       onClick={() => onCompare(comparing === version.n ? undefined : version.n)}
-                    />
+                    >
+                      {hand && "Compare"}
+                    </Button>
                   </Tooltip>
                   {!latest && (
                     <Tooltip label={`Make the deck v${version.n} again; it asks first`}>

@@ -6,7 +6,20 @@ import {
   useRead,
   useWindowName,
 } from "@matter/sdk/window";
-import { Button, ListState, Tooltip, useWindowKeys } from "@matter/ui";
+import {
+  Button,
+  Icon,
+  ListState,
+  ModalBackdrop,
+  ModalPanel,
+  Tooltip,
+  useEscapeToClose,
+  useInHand,
+  useWindowInSight,
+  useWindowKeys,
+  WindowActions,
+  WindowDock,
+} from "@matter/ui";
 import {
   type MouseEvent,
   type PointerEvent,
@@ -20,6 +33,7 @@ import { notesText } from "../engine/core/src/automation/commands/notes-commands
 import { type PptxPackage, presentationInfo, readPptx } from "../engine/core/src/store/index.ts";
 import { Decks } from "../src/service.js";
 import { DeckFileFailed, deckBytes, withFiles } from "./deck-files.js";
+import { Whole } from "./hand/Whole.js";
 import { paintedSlide } from "./painter.js";
 import { DeckReplica } from "./replica.js";
 import type { views } from "./views.js";
@@ -122,7 +136,8 @@ export function PaintedSlide({
 type ShowProps = PlaceProps<typeof views, "present">;
 
 /** The slide show: the window full of the slide alone, on black. Arrows, Space, PageUp and
- * PageDown move, a tap's side or a swipe too; Escape leaves. */
+ * PageDown move, a tap's side or a swipe too; Escape leaves. In the hand a swipe up shows the
+ * slide's notes, and Back leaves. */
 export function PresentPlace({ client, params }: ShowProps) {
   return <Show client={client} params={params} presenter={false} />;
 }
@@ -163,6 +178,9 @@ function Show({
     else return;
     event.preventDefault();
   });
+  const hand = useInHand();
+  useEscapeToClose(leave, useWindowInSight() && hand && presenter);
+  const [notesShown, setNotesShown] = useState(false);
   const swipe = useRef<{ x: number; y: number }>(undefined);
   const swiped = useRef(false);
   const swipeHandlers = {
@@ -182,7 +200,7 @@ function Show({
           swiped.current = false;
         }, 0);
         step(dx < 0 ? 1 : -1);
-      }
+      } else if (hand && !presenter && dy < -40) setNotesShown(true);
     },
   };
   const onSlideTap = (event: MouseEvent<HTMLElement>) => {
@@ -217,6 +235,18 @@ function Show({
       </div>
     );
   const label = `Slide ${index + 1} of ${ids.length}`;
+  const here = { id: params.id, ...(ids[index] ? { slide: ids[index] } : {}) };
+  const notes = notesText(pkg, index) || (
+    <span className="slides-presenter-quiet">No notes for this slide</span>
+  );
+  const notesSheet = notesShown && (
+    <ModalBackdrop onClose={() => setNotesShown(false)}>
+      <ModalPanel width="medium" className="slides-sheet-form" aria-label="Speaker notes">
+        <h2>Speaker notes</h2>
+        <div className="slides-presenter-notes">{notes}</div>
+      </ModalPanel>
+    </ModalBackdrop>
+  );
   if (presenter)
     return (
       <div className="slides-presenter">
@@ -238,37 +268,60 @@ function Show({
           </div>
           <Timer />
           <section className="slides-presenter-notes" aria-label="Speaker notes">
-            {notesText(pkg, index) || (
-              <span className="slides-presenter-quiet">No notes for this slide</span>
-            )}
+            {notes}
           </section>
-          <div className="slides-presenter-acts">
-            <Button size="sm" onClick={() => step(-1)} disabled={index === 0}>
-              Previous
-            </Button>
-            <span className="slides-presenter-count">{label}</span>
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={() => step(1)}
-              disabled={index + 1 >= ids.length}
-            >
-              Next
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() =>
-                navigate("present", { id: params.id, ...(ids[index] ? { slide: ids[index] } : {}) })
-              }
-            >
-              Slide show
-            </Button>
-            <Button size="sm" variant="ghost" onClick={leave}>
-              End
-            </Button>
-          </div>
+          {!hand && (
+            <div className="slides-presenter-acts">
+              <Button size="sm" onClick={() => step(-1)} disabled={index === 0}>
+                Previous
+              </Button>
+              <span className="slides-presenter-count">{label}</span>
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => step(1)}
+                disabled={index + 1 >= ids.length}
+              >
+                Next
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => navigate("present", here)}>
+                Slide show
+              </Button>
+              <Button size="sm" variant="ghost" onClick={leave}>
+                End
+              </Button>
+            </div>
+          )}
         </aside>
+        {hand && (
+          <>
+            <WindowActions
+              more={[
+                [{ label: "Slide show", icon: "run", onSelect: () => navigate("present", here) }],
+              ]}
+            />
+            <WindowDock
+              label="Presenter view"
+              lead={{ label: "End", icon: "close", quiet: true, onSelect: leave }}
+            >
+              <span>
+                {index + 1} of {ids.length}
+              </span>
+              <Button
+                aria-label="Previous slide"
+                icon={<Icon name="chevronLeft" />}
+                disabled={index === 0}
+                onClick={() => step(-1)}
+              />
+              <Button
+                aria-label="Next slide"
+                icon={<Icon name="chevronRight" />}
+                disabled={index + 1 >= ids.length}
+                onClick={() => step(1)}
+              />
+            </WindowDock>
+          </>
+        )}
       </div>
     );
   return (
@@ -280,24 +333,26 @@ function Show({
       <div className="slides-show-tap" onClick={onSlideTap}>
         <PaintedSlide pkg={pkg} index={index} label={label} />
       </div>
-      <div className="slides-show-bar">
-        <span className="slides-show-count">{label}</span>
-        <Button
-          size="xs"
-          variant="ghost"
-          className="slides-show-act"
-          onClick={() =>
-            navigate("presenter", { id: params.id, ...(ids[index] ? { slide: ids[index] } : {}) })
-          }
-        >
-          Presenter view
-        </Button>
-        <Tooltip label="End the slide show" shortcut={{ label: "Esc", keys: "Escape" }}>
-          <Button size="xs" variant="ghost" className="slides-show-act" onClick={leave}>
-            End
+      <Whole leave={leave} />
+      {notesSheet}
+      {!hand && (
+        <div className="slides-show-bar">
+          <span className="slides-show-count">{label}</span>
+          <Button
+            size="xs"
+            variant="ghost"
+            className="slides-show-act"
+            onClick={() => navigate("presenter", here)}
+          >
+            Presenter view
           </Button>
-        </Tooltip>
-      </div>
+          <Tooltip label="End the slide show" shortcut={{ label: "Esc", keys: "Escape" }}>
+            <Button size="xs" variant="ghost" className="slides-show-act" onClick={leave}>
+              End
+            </Button>
+          </Tooltip>
+        </div>
+      )}
     </div>
   );
 }

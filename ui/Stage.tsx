@@ -1,4 +1,4 @@
-import { ActionMenu, Button, Tooltip, useActionMenu, useFinger } from "@matter/ui";
+import { ActionMenu, Button, Tooltip, useActionMenu, useFinger, useInHand } from "@matter/ui";
 import {
   type ReactNode,
   type PointerEvent as ReactPointerEvent,
@@ -10,6 +10,7 @@ import {
 } from "react";
 import type { EditorSnapshot } from "../engine/core/src/contracts/index.ts";
 import type { Region } from "../src/model.js";
+import { followFinger } from "./hand/finger.js";
 import { MinusIcon, PlusIcon } from "./icons.js";
 import type { OpenDeck } from "./open-deck.js";
 
@@ -82,6 +83,11 @@ export function Stage({
     open.editor.attach(at);
     return () => open.editor.detach();
   }, [open]);
+
+  const hand = useInHand();
+  useEffect(() => {
+    if (hand && host.current) return followFinger(host.current, open.editor);
+  }, [hand, open]);
 
   useEffect(() => {
     open.editor.setMode(readOnly ? "view" : "edit");
@@ -159,6 +165,7 @@ export function Stage({
         className="slides-surface"
         data-drawing={drawing || undefined}
         data-fit={snapshot.fitZoom || undefined}
+        data-selected={snapshot.selection.kind === "none" ? undefined : snapshot.selection.kind}
       />
       {box && (
         <div

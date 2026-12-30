@@ -35,6 +35,7 @@ export function Comments({
   draft,
   startLabel,
   onPick,
+  onShow,
   onStart,
   onCancel,
 }: {
@@ -47,10 +48,11 @@ export function Comments({
   /** What a new comment goes on, as `+` names it: the selected thing, or the slide. */
   startLabel: string;
   onPick(comment: CommentRecord | undefined, step?: 1 | -1): void;
+  /** Goes to the slide a comment is on, where the comments are a page of their own. */
+  onShow?(comment: CommentRecord): void;
   onStart(): void;
   onCancel(): void;
 }) {
-  const commenting = useCall(Decks.comment);
   const [showResolved, setShowResolved] = useState(false);
   const sorted = [...comments].sort(
     (a, b) =>
@@ -67,24 +69,28 @@ export function Comments({
         <span className="slides-panel-count">
           {open.length === 0 ? "No open comments" : `${open.length} open`}
         </span>
-        <Tooltip label="Previous comment">
-          <Button
-            size="xs"
-            aria-label="Previous comment"
-            icon={<Icon name="chevronUp" />}
-            disabled={open.length === 0}
-            onClick={() => onPick(open[(at <= 0 ? open.length : at) - 1], -1)}
-          />
-        </Tooltip>
-        <Tooltip label="Next comment">
-          <Button
-            size="xs"
-            aria-label="Next comment"
-            icon={<Icon name="chevronDown" />}
-            disabled={open.length === 0}
-            onClick={() => onPick(open[(at + 1) % open.length], 1)}
-          />
-        </Tooltip>
+        {!onShow && (
+          <>
+            <Tooltip label="Previous comment">
+              <Button
+                size="xs"
+                aria-label="Previous comment"
+                icon={<Icon name="chevronUp" />}
+                disabled={open.length === 0}
+                onClick={() => onPick(open[(at <= 0 ? open.length : at) - 1], -1)}
+              />
+            </Tooltip>
+            <Tooltip label="Next comment">
+              <Button
+                size="xs"
+                aria-label="Next comment"
+                icon={<Icon name="chevronDown" />}
+                disabled={open.length === 0}
+                onClick={() => onPick(open[(at + 1) % open.length], 1)}
+              />
+            </Tooltip>
+          </>
+        )}
         <Tooltip label={startLabel}>
           <Button
             size="xs"
@@ -95,31 +101,7 @@ export function Comments({
           />
         </Tooltip>
       </div>
-      {draft && (
-        <Writing
-          label={
-            draft.anchor === null
-              ? "On the slide"
-              : "thing" in draft.anchor
-                ? "On what is selected"
-                : "On the part you marked"
-          }
-          busy={commenting.busy}
-          problem={commenting.problem}
-          onCancel={onCancel}
-          onSend={async (body) => {
-            const made = await commenting.run({
-              deck,
-              slide: draft.slide,
-              body,
-              ...(draft.anchor && "thing" in draft.anchor ? { thing: draft.anchor.thing } : {}),
-              ...(draft.anchor && "region" in draft.anchor ? { region: draft.anchor.region } : {}),
-            });
-            if (made.ok) onCancel();
-            return made.ok;
-          }}
-        />
-      )}
+      {draft && <Drafting deck={deck} draft={draft} close={onCancel} />}
       {shown.length === 0 && !draft ? (
         <ListState className="slides-panel-empty">
           Select something on the slide, or mark a part of it, and comment for the agent.
@@ -133,6 +115,7 @@ export function Comments({
               number={numbers.get(comment.slide)}
               picked={comment.id === picked}
               onPick={() => onPick(comment)}
+              onShow={onShow && (() => onShow(comment))}
             />
           ))}
         </ol>
@@ -151,16 +134,50 @@ export function Comments({
   );
 }
 
+/** The comment `draft` starts being written, until it is sent or dropped. */
+export function Drafting({
+  deck,
+  draft: { slide, anchor },
+  close,
+}: {
+  deck: string;
+  draft: Draft;
+  close(): void;
+}) {
+  const commenting = useCall(Decks.comment);
+  return (
+    <Writing
+      label={
+        anchor === null
+          ? "On the slide"
+          : "thing" in anchor
+            ? "On what is selected"
+            : "On the part you marked"
+      }
+      busy={commenting.busy}
+      problem={commenting.problem}
+      onCancel={close}
+      onSend={async (body) => {
+        const made = await commenting.run({ deck, slide, body, ...anchor });
+        if (made.ok) close();
+        return made.ok;
+      }}
+    />
+  );
+}
+
 function CommentCard({
   comment,
   number,
   picked,
   onPick,
+  onShow,
 }: {
   comment: CommentRecord;
   number: number | undefined;
   picked: boolean;
   onPick(): void;
+  onShow: (() => void) | undefined;
 }) {
   const now = useNow();
   const replying = useCall(Decks.reply);
@@ -217,6 +234,11 @@ function CommentCard({
             />
           ) : (
             <>
+              {onShow && number !== undefined && (
+                <Button size="xs" onClick={onShow}>
+                  Go to slide
+                </Button>
+              )}
               <Button size="xs" onClick={() => setWriting(true)}>
                 Reply
               </Button>
