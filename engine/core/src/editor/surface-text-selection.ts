@@ -6,7 +6,7 @@
 
 import type { TextPoint } from '../contracts/index.ts';
 import type { LayoutItem } from '../layout/index.ts';
-import { SVG_NS } from '../output/index.ts';
+import { boxAttrs, svg, SVG_NS } from '../output/index.ts';
 import { textFrameMatrix } from './surface-geometry.ts';
 import { bidiSelectionBands } from './visual-caret.ts';
 
@@ -16,7 +16,9 @@ export function selectionRects(
   item: LayoutItem,
   a: TextPoint,
   b: TextPoint,
-  className: string
+  className: string,
+  /** The mark over each rectangle, from its box in the text frame. */
+  over?: (x: number, y: number, width: number, height: number) => Element
 ): Element[] {
   if (item.kind !== 'shape' || !item.text) return [];
   const m = textFrameMatrix(item);
@@ -40,13 +42,9 @@ export function selectionRects(
       bands.push([Math.min(x1, x2), Math.max(x1, x2)]);
     }
     for (const [x1, x2] of bands) {
-      const r = doc.createElementNS(SVG_NS, 'rect');
-      r.setAttribute('class', className);
-      r.setAttribute('x', String(x1));
-      r.setAttribute('y', String(line.top));
-      r.setAttribute('width', String(Math.max(x2 - x1, 6000)));
-      r.setAttribute('height', String(line.height));
-      g.append(r);
+      const box = [x1, line.top, Math.max(x2 - x1, 6000), line.height] as const;
+      g.append(svg(doc, 'rect', { class: className, ...boxAttrs(...box) }));
+      if (over) g.append(over(...box));
     }
   }
   return [g];

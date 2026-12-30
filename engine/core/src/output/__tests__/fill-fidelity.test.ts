@@ -49,6 +49,12 @@ function paint(shapes: string, rels: [string, string, string][] = []): SVGSVGEle
   });
 }
 
+/** The box an image draws, whatever its own `scale()` (`boxAttrs`): x, y, width, height. */
+function drawnBox(image: Element): number[] {
+  const scale = Number(/^scale\((\d+)\)$/.exec(image.getAttribute('transform') ?? '')?.[1] ?? 1);
+  return ['x', 'y', 'width', 'height'].map((k) => Number(image.getAttribute(k)) * scale);
+}
+
 function resolvedFill(fill: string): ResolvedFill {
   const r = readPptx(
     buildPptx({
@@ -470,8 +476,7 @@ describe('paint', () => {
       [['rIdImg', IMAGE_REL, '../media/image1.png']]
     );
     const tile = root.querySelector('image')!;
-    expect(Number(tile.getAttribute('width'))).toBe(51_206_400);
-    expect(Number(tile.getAttribute('height'))).toBe(9525);
+    expect(drawnBox(tile)).toEqual([0, 0, 51_206_400, 9525]);
   });
 
   test('rectangle and shape gradients carry stop alpha in a mask, not twice', () => {
@@ -877,8 +882,7 @@ describe('paint', () => {
     const stretched = paint('<a:stretch><a:fillRect l="-10000" t="20000"/></a:stretch>', 914_400);
     expect(stretched.querySelector('pattern')).toBeNull();
     const image = stretched.querySelector('svg[data-kind="background"] > image')!;
-    const box = ['x', 'y', 'width', 'height'].map((k) => Number(image.getAttribute(k)));
-    expect(box).toEqual([-1_219_200, 1_371_600, 13_411_200, 5_486_400]);
+    expect(drawnBox(image)).toEqual([-1_219_200, 1_371_600, 13_411_200, 5_486_400]);
     // Tiles of 76_200 are 160 × 90 on the slide: more than one paint draws as images.
     const tiled = paint('<a:tile sx="100000" sy="100000" algn="tl"/>', 76_200);
     expect(tiled.querySelector('rect[data-kind="background"]')!.getAttribute('fill')).toMatch(
@@ -924,6 +928,6 @@ describe('paint', () => {
   test('a rectangle picture inside its box needs no clip', () => {
     const root = paint(picture(''), [['rIdImg', IMAGE_REL, '../media/image1.png']]);
     expect(root.querySelectorAll('clipPath, mask').length).toBe(0);
-    expect(root.querySelector('image')!.getAttribute('width')).toBe('12192000');
+    expect(drawnBox(root.querySelector('image')!)).toEqual([0, 0, 12_192_000, 6_858_000]);
   });
 });

@@ -17,7 +17,7 @@ import {
   type WarpedRun,
 } from '../layout/index.ts';
 import { fillPaint, STORED_PIXELS_STYLE, type PaintContext } from './paint-fill.ts';
-import { num, svg } from './svg.ts';
+import { moveAttr, num, svg } from './svg.ts';
 
 const EMU_PER_PT = 12_700;
 /** The laid-out bounds of a text body, in points. */
@@ -472,8 +472,8 @@ export function paintText(
   // thousands of runs does not parse it thousands of times.
   const place =
     layout.rotation !== 0
-      ? `translate(${num(box.x)} ${num(box.y)}) rotate(${num(layout.rotation)} ${num(box.width / 2)} ${num(box.height / 2)})`
-      : `translate(${num(box.x)} ${num(box.y)})`;
+      ? `${moveAttr(box.x, box.y)} rotate(${num(layout.rotation)} ${num(box.width / 2)} ${num(box.height / 2)})`
+      : moveAttr(box.x, box.y);
   const group = svg(doc, 'g', {
     transform: `${frame ? `${frame} ` : ''}${place} scale(${EMU_PER_PT})`,
     'data-pptx-text': '1',

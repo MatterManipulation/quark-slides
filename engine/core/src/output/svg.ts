@@ -17,6 +17,51 @@ export function num(v: number): string {
   return round(v);
 }
 
+/**
+ * The longest CSS length that a screen of 4 device pixels to one keeps, in EMU: Chromium caps
+ * them at 33,554,431 / the device pixel ratio, which is less than a slide's width from 3 on. The
+ * x, y, width, height and radius of a shape and `translate()` are such lengths; path data,
+ * `matrix()`, `scale()`, and percentages are not.
+ */
+const LONGEST = 33_554_431 / 4;
+
+/** A `transform` that moves by (`x`, `y`), as a matrix where `translate()` would be cut. */
+export function moveAttr(x: number, y: number): string {
+  return Math.max(Math.abs(x), Math.abs(y)) > LONGEST
+    ? `matrix(1 0 0 1 ${num(x)} ${num(y)})`
+    : `translate(${num(x)} ${num(y)})`;
+}
+
+/**
+ * The geometry of a `<rect>` or an `<image>`, with its other lengths (`rest`: a stroke, dashes, a
+ * radius). Where one would be cut, all are divided by a power of two that a `transform` scales
+ * back: the same numbers, so the same pixels. It scales a gradient too: such a box is a path
+ * (`boxData`).
+ */
+export function boxAttrs(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  rest: Record<string, number | readonly number[]> = {}
+): Record<string, string> {
+  const written = (v: number): number => Number(num(v));
+  const longest = Math.max(...[x, y, width, height].map((v) => Math.abs(written(v))));
+  const k = 2 ** Math.max(0, Math.ceil(Math.log2(longest / LONGEST)));
+  const part = (v: number): string => String(written(v) / k);
+  const lengths: Record<string, number | readonly number[]> = { x, y, width, height, ...rest };
+  const attrs = Object.entries(lengths).map(([name, v]): [string, string] => [
+    name,
+    typeof v === 'number' ? part(v) : v.map(part).join(' '),
+  ]);
+  return { ...Object.fromEntries(attrs), ...(k > 1 ? { transform: `scale(${k})` } : {}) };
+}
+
+/** Path data for a box, which can be as wide as a slide. */
+export function boxData(x: number, y: number, width: number, height: number): string {
+  return `M${num(x)} ${num(y)}h${num(width)}v${num(height)}h${num(-width)}Z`;
+}
+
 /** Create an SVG element with attributes. */
 export function svg(
   doc: Document,

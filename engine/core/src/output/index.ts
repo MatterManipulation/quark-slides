@@ -56,5 +56,7 @@ export {
 export { SVG_NS } from './svg.ts';
 // Internal: the transform format that `pro/drawing` writes, to the same precision.
 export { matrixAttr } from './svg.ts';
+// Internal: an element, and places that a screen of many pixels does not cut, for the editor's marks.
+export { boxAttrs, moveAttr, svg } from './svg.ts';
 // Internal: the DOM-free document that a host without a DOM paints into.
 export { createSvgDocument, elementsWithAttribute, serializeSvgElement } from './svg-document.ts';

@@ -11,7 +11,7 @@
 
 import type { CommentMarkerStyle, CommentThread, EditorSelection } from '../contracts/index.ts';
 import type { SlideLayout } from '../layout/index.ts';
-import { SVG_NS } from '../output/index.ts';
+import { moveAttr, SVG_NS } from '../output/index.ts';
 import { findItem } from '../automation/commands/placement.ts';
 import { commentInitials } from './comment-authors.ts';
 import { commentHighlights, textAnchorPlace } from './comment-highlights.ts';
@@ -179,7 +179,7 @@ export class CommentMarkers {
     g.setAttribute('class', `pptx-surface__comment-marker ${state}`.trim());
     g.setAttribute('data-comment-marker', thread.id);
     g.setAttribute('data-marker', style);
-    g.setAttribute('transform', `translate(${x} ${y})`);
+    g.setAttribute('transform', moveAttr(x, y));
     // The author's color, as on the thread's card in the comments pane and on its band.
     const hooks = reviewAuthorHooks(thread.author, this.host?.author(thread.author));
     if (hooks) {

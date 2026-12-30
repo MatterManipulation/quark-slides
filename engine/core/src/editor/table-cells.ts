@@ -23,7 +23,7 @@ import {
   type TableLayout,
 } from '../layout/index.ts';
 import type { EditorSelection, TableCellAddress } from '../contracts/index.ts';
-import { SVG_NS } from '../output/index.ts';
+import { boxAttrs, svg, SVG_NS } from '../output/index.ts';
 import type { OpBatch } from '../automation/commands/op-batch.ts';
 import { findItem } from '../automation/commands/placement.ts';
 import { addTextBody } from '../automation/commands/shape-commands.ts';
@@ -320,13 +320,8 @@ export function cellRangeRects(
     const right = byAnchor && box ? Math.min(c.x + c.width, x1) : c.x + c.width;
     const bottom = byAnchor && box ? Math.min(c.y + c.height, y1) : c.y + c.height;
     if (right <= left || bottom <= top) continue;
-    const r = doc.createElementNS(SVG_NS, 'rect');
-    r.setAttribute('class', className);
-    r.setAttribute('x', String(left));
-    r.setAttribute('y', String(top));
-    r.setAttribute('width', String(right - left));
-    r.setAttribute('height', String(bottom - top));
-    g.append(r);
+    const cell = boxAttrs(left, top, right - left, bottom - top);
+    g.append(svg(doc, 'rect', { class: className, ...cell }));
     tinted.x0 = Math.min(tinted.x0, left);
     tinted.y0 = Math.min(tinted.y0, top);
     tinted.x1 = Math.max(tinted.x1, right);
@@ -335,13 +330,9 @@ export function cellRangeRects(
   // One edge around the tinted cells, the cells a command changes: the borders inside stay
   // visible, and a merged cell anchored outside a band stays outside the edge, untinted.
   if (tinted.x1 > tinted.x0 && tinted.y1 > tinted.y0) {
-    const edge = doc.createElementNS(SVG_NS, 'rect');
-    edge.setAttribute('class', `${className}-edge`);
-    edge.setAttribute('x', String(tinted.x0));
-    edge.setAttribute('y', String(tinted.y0));
-    edge.setAttribute('width', String(tinted.x1 - tinted.x0));
-    edge.setAttribute('height', String(tinted.y1 - tinted.y0));
-    g.append(edge);
+    const { x0: left, y0: top, x1: right, y1: bottom } = tinted;
+    const edge = boxAttrs(left, top, right - left, bottom - top);
+    g.append(svg(doc, 'rect', { class: `${className}-edge`, ...edge }));
   }
   return [g];
 }

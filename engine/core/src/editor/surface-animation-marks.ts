@@ -7,7 +7,7 @@
 
 import type { AnimationEffect } from '../contracts/index.ts';
 import type { SlideLayout } from '../layout/index.ts';
-import { SVG_NS } from '../output/index.ts';
+import { moveAttr, SVG_NS } from '../output/index.ts';
 import { findItem } from '../automation/commands/placement.ts';
 
 /** One mark: the shape node and its label. */
@@ -53,7 +53,7 @@ export function animationMarkElements(
     const g = doc.createElementNS(SVG_NS, 'g');
     g.setAttribute('class', 'pptx-surface__animation-mark');
     g.setAttribute('data-node', mark.nodeId);
-    g.setAttribute('transform', `translate(${x} ${y}) scale(${px})`);
+    g.setAttribute('transform', `${moveAttr(x, y)} scale(${px})`);
     const box = doc.createElementNS(SVG_NS, 'rect');
     box.setAttribute('width', String(width));
     box.setAttribute('height', '16');

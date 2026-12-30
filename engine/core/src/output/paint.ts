@@ -55,7 +55,7 @@ import { compoundStroke } from './compound-lines.ts';
 import { paintTable } from './paint-table.ts';
 import { paintText, type Shows } from './paint-text.ts';
 import { paintBudgets } from './paint-budgets.ts';
-import { Defs, matrixAttr, num, svg, SVG_NS } from './svg.ts';
+import { boxAttrs, Defs, matrixAttr, num, svg, SVG_NS } from './svg.ts';
 import { commandData, mapCommands, pathData } from './path-data.ts';
 
 export { pathData } from './path-data.ts';
@@ -294,7 +294,7 @@ export function paintBackground(
   const url = stretched ? pictureUrl(ctx, fill) : undefined;
   const content =
     stretched && url
-      ? pictureImage(doc, ctx.defs, fill, url, width, height)
+      ? pictureImage(doc, ctx.defs, fill, url, width, height, true)
       : tiledPictureContent(fill, width, height, ctx);
   if (content)
     return svg(doc, 'svg', { width, height, overflow: 'hidden', 'data-kind': 'background' }, [
@@ -302,8 +302,8 @@ export function paintBackground(
     ]);
   const bg = fillPaint(fill, width, height, ctx);
   return svg(doc, 'rect', {
-    width,
-    height,
+    width: '100%',
+    height: '100%',
     fill: bg.paint === 'none' ? '#ffffff' : bg.paint,
     'fill-opacity': bg.opacity < 1 ? num(bg.opacity) : undefined,
     'data-kind': 'background',
@@ -338,7 +338,7 @@ function outsideOutline(
     const box = { x: -pad, y: -pad, width: w + 2 * pad, height: h + 2 * pad };
     const id = ctx.defs.id('outside');
     const shapes = [
-      svg(doc, 'rect', { ...box, fill: '#fff' }),
+      svg(doc, 'rect', { ...boxAttrs(box.x, box.y, box.width, box.height), fill: '#fff' }),
       svg(doc, 'path', { d, fill: '#000' }),
     ];
     ctx.defs.add(svg(doc, 'mask', { id, maskUnits: 'userSpaceOnUse', ...box }, shapes));
@@ -447,11 +447,9 @@ function paintGeometry(
     } else
       out.push(
         svg(doc, 'rect', {
-          width: num(w),
-          height: num(h),
+          ...boxAttrs(0, 0, w, h, { 'stroke-width': 9525 }),
           fill: PICTURE_PLACEHOLDER,
           stroke: '#b0b0b0',
-          'stroke-width': 9525,
         })
       );
     if (line && stroke.stroke !== 'none')
@@ -693,12 +691,9 @@ export function paintItem(
         { ...common, 'data-kind': 'frame', transform: matrixAttr(item.matrix) },
         [
           svg(doc, 'rect', {
-            width: num(w),
-            height: num(h),
+            ...boxAttrs(0, 0, w, h, { 'stroke-width': 9525, 'stroke-dasharray': [76200, 38100] }),
             fill: '#f1f3f4',
             stroke: '#9aa0a6',
-            'stroke-width': 9525,
-            'stroke-dasharray': '76200 38100',
           }),
           t,
         ]

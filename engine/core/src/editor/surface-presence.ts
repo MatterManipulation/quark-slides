@@ -9,7 +9,7 @@
 // `--pptx-remote-color`; without one, CSS falls back to the theme accent.
 
 import type { LayoutItem, SlideLayout } from '../layout/index.ts';
-import { SVG_NS } from '../output/index.ts';
+import { boxAttrs, moveAttr, svg, SVG_NS } from '../output/index.ts';
 import type { PaintedPresence } from './collaboration-presence.ts';
 import { findItem } from '../automation/commands/placement.ts';
 import { caretAt } from './surface-geometry.ts';
@@ -22,12 +22,9 @@ const MAX_LABEL = 24;
 function outline(doc: Document, item: LayoutItem, px: number): SVGElement {
   const g = doc.createElementNS(SVG_NS, 'g');
   g.setAttribute('transform', `matrix(${item.matrix.join(' ')})`);
-  const rect = doc.createElementNS(SVG_NS, 'rect');
-  rect.setAttribute('class', 'pptx-surface__remote-outline');
-  rect.setAttribute('width', String(item.element.xfrm.cx));
-  rect.setAttribute('height', String(Math.max(item.element.xfrm.cy, 1)));
-  rect.setAttribute('stroke-width', String(px * 2));
-  g.append(rect);
+  const { cx, cy } = item.element.xfrm;
+  const box = boxAttrs(0, 0, cx, Math.max(cy, 1), { 'stroke-width': px * 2 });
+  g.append(svg(doc, 'rect', { class: 'pptx-surface__remote-outline', ...box }));
   return g;
 }
 
@@ -37,7 +34,7 @@ function label(doc: Document, name: string, x: number, y: number, px: number): S
   g.setAttribute('class', 'pptx-surface__remote-label');
   // Drawn in screen pixels: the group scales them to slide units. A font size in slide units
   // (EMU) is past what a browser draws, as in surface-animation-marks.ts.
-  g.setAttribute('transform', `translate(${x} ${y}) scale(${px})`);
+  g.setAttribute('transform', `${moveAttr(x, y)} scale(${px})`);
   const box = doc.createElementNS(SVG_NS, 'rect');
   box.setAttribute('y', '-16');
   // No layout pass is available here; 7 px per character fits the 11 px UI font.

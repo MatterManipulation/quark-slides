@@ -8,7 +8,7 @@
 import type { SlideLayout } from '../layout/index.ts';
 import { apply, invert } from '../layout/index.ts';
 import type { EditorCommand, EditorSelection, TableCellAddress } from '../contracts/index.ts';
-import { SVG_NS } from '../output/index.ts';
+import { moveAttr, SVG_NS } from '../output/index.ts';
 import { ICON_PATHS } from './icon-paths.ts';
 import { gridLineAt, tableItem } from './table-cells.ts';
 import { parentGroupOf } from '../automation/commands/placement.ts';
@@ -203,7 +203,7 @@ export class TableChrome {
     g.setAttribute('data-table-handle', id);
     // Pointer chrome: keyboard users select with Escape, the menus, and the toolbar.
     g.setAttribute('aria-hidden', 'true');
-    g.setAttribute('transform', `translate(${corner.x - off} ${corner.y - off})`);
+    g.setAttribute('transform', moveAttr(corner.x - off, corner.y - off));
     const title = doc.createElementNS(SVG_NS, 'title');
     title.textContent = this.host.label('table.region.table');
     const box = doc.createElementNS(SVG_NS, 'rect');
@@ -283,8 +283,7 @@ export class TableChrome {
     title.textContent = this.host.label(row ? 'table.insertRowBelow' : 'table.insertColumnRight');
     const dot = doc.createElementNS(SVG_NS, 'circle');
     dot.setAttribute('class', 'pptx-surface__table-insert-dot');
-    dot.setAttribute('cx', String(c.x));
-    dot.setAttribute('cy', String(c.y));
+    dot.setAttribute('transform', moveAttr(c.x, c.y));
     dot.setAttribute('r', String(INSERT_RADIUS_PX * px));
     dot.setAttribute('stroke-width', String(px));
     const plus = doc.createElementNS(SVG_NS, 'path');

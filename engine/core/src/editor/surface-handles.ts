@@ -6,7 +6,7 @@
 // `surface.ts` (the 1000-line cap).
 
 import { apply, type LayoutItem, type Matrix } from '../layout/index.ts';
-import { SVG_NS } from '../output/index.ts';
+import { boxAttrs, moveAttr, svg, SVG_NS } from '../output/index.ts';
 import { rotationHandle, unionBounds } from '../automation/commands/placement.ts';
 import { elbowCorners, segmentAxis, segmentMovable } from '../automation/commands/connectors.ts';
 import { HANDLE_POS, HANDLES } from './surface-drag.ts';
@@ -36,8 +36,7 @@ export function handleElements(
       const node = doc.createElementNS(SVG_NS, 'circle');
       node.setAttribute('class', 'pptx-surface__handle pptx-surface__handle--point');
       node.setAttribute('data-handle', handle);
-      node.setAttribute('cx', String(p.x));
-      node.setAttribute('cy', String(p.y));
+      node.setAttribute('transform', moveAttr(p.x, p.y));
       node.setAttribute('r', String(px * 5));
       node.setAttribute('stroke-width', String(px));
       parts.push(node);
@@ -59,21 +58,16 @@ export function handleElements(
     const [hx, hy] = HANDLE_POS[handle];
     const p = apply(m, hx * cx, hy * cy);
     const hp = handle === 'rot' && single ? rotationHandle(single, 22 * px) : p;
-    const node = doc.createElementNS(SVG_NS, handle === 'rot' ? 'circle' : 'rect');
-    node.setAttribute('class', `pptx-surface__handle pptx-surface__handle--${handle}`);
-    node.setAttribute('data-handle', handle);
-    if (handle === 'rot') {
-      node.setAttribute('cx', String(hp.x));
-      node.setAttribute('cy', String(hp.y));
-      node.setAttribute('r', String(px * 5));
-    } else {
-      node.setAttribute('x', String(p.x - px * 4));
-      node.setAttribute('y', String(p.y - px * 4));
-      node.setAttribute('width', String(px * 8));
-      node.setAttribute('height', String(px * 8));
-    }
-    node.setAttribute('stroke-width', String(px));
-    parts.push(node);
+    const round = handle === 'rot';
+    parts.push(
+      svg(doc, round ? 'circle' : 'rect', {
+        class: `pptx-surface__handle pptx-surface__handle--${handle}`,
+        'data-handle': handle,
+        ...(round
+          ? { transform: moveAttr(hp.x, hp.y), r: px * 5, 'stroke-width': px }
+          : boxAttrs(p.x - px * 4, p.y - px * 4, px * 8, px * 8, { 'stroke-width': px })),
+      })
+    );
   }
   return parts;
 }
@@ -158,8 +152,7 @@ function segmentHandles(doc: Document, item: LayoutItem, px: number, label: stri
     // A wider, unseen hit area, so a finger or a quick pointer finds the small diamond.
     const hit = doc.createElementNS(SVG_NS, 'circle');
     hit.setAttribute('class', `pptx-surface__handle-hit pptx-surface__handle--segment-${axis}`);
-    hit.setAttribute('cx', String(m.x));
-    hit.setAttribute('cy', String(m.y));
+    hit.setAttribute('transform', moveAttr(m.x, m.y));
     hit.setAttribute('r', String(px * 11));
     const node = doc.createElementNS(SVG_NS, 'path');
     node.setAttribute(
@@ -189,15 +182,9 @@ export function commonOutline(
   px: number
 ): SVGRectElement {
   const u = unionBounds(selected);
-  const box = doc.createElementNS(SVG_NS, 'rect') as SVGRectElement;
-  box.setAttribute('class', 'pptx-surface__group-outline');
-  box.setAttribute('x', String(u.x));
-  box.setAttribute('y', String(u.y));
-  box.setAttribute('width', String(u.r - u.x));
-  box.setAttribute('height', String(u.b - u.y));
-  box.setAttribute('stroke-width', String(px));
-  box.setAttribute('stroke-dasharray', `${px * 2} ${px * 2}`);
-  return box;
+  const line = { 'stroke-width': px, 'stroke-dasharray': [px * 2, px * 2] };
+  const box = boxAttrs(u.x, u.y, u.r - u.x, u.b - u.y, line);
+  return svg(doc, 'rect', { class: 'pptx-surface__group-outline', ...box }) as SVGRectElement;
 }
 
 /** How far outside a shape's box the outline of one shape of several sits, in CSS pixels. */
@@ -218,27 +205,26 @@ export function memberOutline(doc: Document, item: LayoutItem, px: number): SVGG
   const oy = (px * MEMBER_OUTSET) / sy;
   const g = doc.createElementNS(SVG_NS, 'g') as SVGGElement;
   g.setAttribute('transform', `matrix(${item.matrix.join(' ')})`);
-  const rect = doc.createElementNS(SVG_NS, 'rect');
-  rect.setAttribute('class', 'pptx-surface__outline pptx-surface__outline--member');
-  rect.setAttribute('x', String(-ox));
-  rect.setAttribute('y', String(-oy));
-  rect.setAttribute('width', String(cx + 2 * ox));
-  rect.setAttribute('height', String(Math.max(cy, 1) + 2 * oy));
-  rect.setAttribute('stroke-width', String(px / Math.sqrt(sx * sy)));
-  g.append(rect);
+  const box = boxAttrs(-ox, -oy, cx + 2 * ox, Math.max(cy, 1) + 2 * oy, {
+    'stroke-width': px / Math.sqrt(sx * sy),
+  });
+  const names = 'pptx-surface__outline pptx-surface__outline--member';
+  g.append(svg(doc, 'rect', { class: names, ...box }));
   return g;
 }
 
-/** An item's box outline in slide space, `width` wide. */
-export function boxOutline(doc: Document, item: LayoutItem, width: number): SVGGElement {
+/** An item's box outline in slide space, `width` wide, dashed by `dash`. */
+export function boxOutline(
+  doc: Document,
+  item: LayoutItem,
+  width: number,
+  dash?: readonly number[]
+): SVGGElement {
   const { cx, cy } = item.element.xfrm;
   const g = doc.createElementNS(SVG_NS, 'g') as SVGGElement;
   g.setAttribute('transform', `matrix(${item.matrix.join(' ')})`);
-  const rect = doc.createElementNS(SVG_NS, 'rect');
-  rect.setAttribute('class', 'pptx-surface__outline');
-  rect.setAttribute('width', String(cx));
-  rect.setAttribute('height', String(Math.max(cy, 1)));
-  rect.setAttribute('stroke-width', String(width));
-  g.append(rect);
+  const line = { 'stroke-width': width, ...(dash ? { 'stroke-dasharray': dash } : {}) };
+  const box = boxAttrs(0, 0, cx, Math.max(cy, 1), line);
+  g.append(svg(doc, 'rect', { class: 'pptx-surface__outline', ...box }));
   return g;
 }

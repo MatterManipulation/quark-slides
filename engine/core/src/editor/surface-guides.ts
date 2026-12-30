@@ -3,7 +3,7 @@
 // overlay elements. The geometry itself is in `snapping.ts`.
 
 import { apply, type LayoutItem, type SlideLayout } from '../layout/index.ts';
-import { SVG_NS } from '../output/index.ts';
+import { moveAttr, SVG_NS } from '../output/index.ts';
 import { parentGroupOf, scopeItems, unionBounds } from '../automation/commands/placement.ts';
 import {
   ALL_LINES,
@@ -143,8 +143,7 @@ export function guideElements(doc: Document, guides: readonly DragGuide[], px: n
         'class',
         `pptx-surface__site${g.glued ? ' pptx-surface__site--glued' : ''}`
       );
-      node.setAttribute('cx', String(g.x));
-      node.setAttribute('cy', String(g.y));
+      node.setAttribute('transform', moveAttr(g.x, g.y));
       node.setAttribute('r', String(px * (g.glued ? 5 : 4)));
       node.setAttribute('stroke-width', String(px));
       out.push(node);
