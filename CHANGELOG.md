@@ -13,6 +13,7 @@
 - What you type on a phone isn't lost: a comment, a reply or a request you leave with Back is there when you come back to it, until you send it or press Cancel.
 - Hold a slide on a phone for Move up and Move down.
 - On a phone's sharp screen a slide is whole to its right edge: its background, wide pictures and tables no longer stop short of it, and page numbers, logos, handles and comment marks there stand where they belong.
+- A part marked on a slide you have zoomed and scrolled is the part you drew, and the comment marks and the format bar stay with the slide as it scrolls.
 
 ## 0.2.0
 

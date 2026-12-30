@@ -265,6 +265,33 @@ it("words begun for the agent stay with their slide, whatever the bar does meanw
   await write(field(), "");
 });
 
+it("words begun on a slide alone aren't written over from the column", async () => {
+  const { frame } = await inHand(deckPlace, { deck: record({ agent }) });
+  const openSlide = (at: number) => press(column()?.children[at]?.querySelector("button"));
+  const tapField = () => act(async () => field()?.focus());
+  await openSlide(0);
+  await tapField();
+  await write(field(), "Shorter");
+  await act(async () => frame.back());
+  await openSlide(1);
+  await tapField();
+  await write(field(), "Bluer");
+  await act(async () => frame.back());
+  const layout = scrolledTo(1);
+  expect(field()?.value).toBe("Bluer");
+  await write(field(), "");
+  // Back up at the first slide with the keyboard still open, its own words are in the bar.
+  layout.mockRestore();
+  const top = scrolledTo(0);
+  await act(async () => {
+    column()?.dispatchEvent(new Event("scroll"));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  });
+  expect(field()?.value).toBe("Shorter");
+  top.mockRestore();
+  await write(field(), "");
+});
+
 it("Back keeps a comment begun, words and place, until it is sent or cancelled", async () => {
   const { frame } = await inHand(deckPlace);
   await choose(frame, "Comment on this slide");
@@ -323,6 +350,93 @@ it("a tap on a comment has its slide alone, and Resolve is under its words", asy
   expect(port.callsOf(Decks.setCommentStatus)).toEqual([{ comment: "c1", status: "resolved" }]);
 });
 
+it("+ on the comments' page is about the slide in sight, wherever the column was scrolled", async () => {
+  const { port, slides } = await inHand(laidOut);
+  const layout = scrolledTo(1);
+  await press(named("Comment on the slide"));
+  await write(sheet(), "Name the harbour");
+  await press(named("Comment"));
+  expect(port.callsOf(Decks.comment)).toEqual([
+    { deck: "d1", slide: slides[1], body: "Name the harbour" },
+  ]);
+  layout.mockRestore();
+  await press(named("Cancel"));
+});
+
+it("a slide opened, or swiped to, is whole again after another was looked at closer", async () => {
+  const { frame } = await inHand(deckPlace);
+  const surface = () => host.querySelector<HTMLElement>(".slides-surface");
+  const fitted = () => surface()?.hasAttribute("data-fit");
+  const closer = async () => {
+    await act(async () => {
+      const wheel = new WheelEvent("wheel", { ctrlKey: true, deltaY: -200, cancelable: true });
+      surface()?.dispatchEvent(wheel);
+    });
+    expect(fitted()).toBe(false);
+  };
+  await press(column()?.children[0]?.querySelector("button"));
+  await closer();
+  const pager = host.querySelector(".slides-pager");
+  Object.defineProperties(pager, { clientWidth: { value: 360 }, scrollLeft: { value: 360 } });
+  await act(async () => {
+    pager?.dispatchEvent(new Event("scroll"));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  });
+  expect(alone()).toBe("Slide 2 of 3");
+  expect(fitted()).toBe(true);
+  await closer();
+  await act(async () => frame.back());
+  await press(column()?.children[1]?.querySelector("button"));
+  expect(fitted()).toBe(true);
+});
+
+it("a part is marked where it is drawn, also on a slide zoomed and scrolled", async () => {
+  const { port, frame, slides } = await inHand(deckPlace);
+  await press(column()?.children[0]?.querySelector("button"));
+  const surface = host.querySelector<HTMLElement>(".slides-surface");
+  let scrolled = 0;
+  Object.defineProperty(surface, "scrollLeft", { get: () => scrolled });
+  // Twice as wide as the screen; the overlay stands where it is told, from the stage's corner.
+  const layout = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+    this: Element,
+  ) {
+    if (this.matches(".pptx-surface__slide")) return new DOMRect(-scrolled, 0, 720, 405);
+    const over = this.closest<HTMLElement>(".slides-over");
+    return over
+      ? new DOMRect(Number.parseFloat(over.style.left), Number.parseFloat(over.style.top), 720, 405)
+      : new DOMRect(0, 0, 360, 600);
+  });
+  scrolled = 200;
+  await act(async () => {
+    surface?.dispatchEvent(new Event("scroll"));
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+  });
+  await choose(frame, "Comment on a part");
+  await settle();
+  Element.prototype.setPointerCapture ??= () => {};
+  const drawer = host.querySelector(".slides-drawer");
+  for (const [type, spot] of [
+    ["pointerdown", 100],
+    ["pointermove", 172],
+    ["pointerup", 172],
+  ] as const)
+    await act(async () => {
+      drawer?.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: spot, clientY: spot }));
+    });
+  await write(sheet(), "Name the harbour");
+  await press(named("Comment"));
+  // The slide is 960 points wide at 720 pixels, and 200 of them are out of sight to the left.
+  expect(port.callsOf(Decks.comment)).toMatchObject([
+    {
+      slide: slides[0],
+      region: { left: expect.closeTo(400), top: expect.closeTo(133.33), width: 96 },
+    },
+  ]);
+  layout.mockRestore();
+  await press(named("Cancel"));
+});
+
 it("the versions are rows whose tap compares, with the bar keeping one by name", async () => {
   const { port } = await inHand(laidOut);
   port.on(Decks.saveVersion, () => new Promise<never>(() => {}));
@@ -372,22 +486,41 @@ it("a swipe up in the show has the slide's notes, and Back puts them away", asyn
   expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
 
-it("a finger that swipes moves nothing on the slide; one that taps words has the caret there", async () => {
+/** Slide `bytes` in the engine with a finger followed on it, a pixel for each of its own. */
+async function underFinger(bytes: Uint8Array) {
   const editor = createPptxEditor({ zoom: 1 });
   const stage = host.appendChild(document.createElement("div"));
   editor.attach(stage);
-  await editor.load(deckOf(1));
+  await editor.load(bytes);
   const drawn = stage.querySelector<HTMLElement>(".pptx-surface__stage");
   if (!drawn) throw new Error("no slide");
   const width = editor.snapshot().slideWidth / 9525;
   drawn.getBoundingClientRect = () => new DOMRect(0, 0, width, (width * 9) / 16);
   const off = followFinger(stage, editor);
-  const finger = (type: string, x: number, y: number) => {
+  const finger = (type: string, x: number, y: number, pointerId = 1, on: Element = drawn) => {
     const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
-    Object.assign(event, { pointerId: 1, pointerType: "touch", isPrimary: true });
-    drawn.dispatchEvent(event);
+    Object.assign(event, { pointerId, pointerType: "touch", isPrimary: pointerId === 1 });
+    on.dispatchEvent(event);
   };
-  vi.stubGlobal("PointerEvent", MouseEvent);
+  // What `followFinger` gives the engine is the press it held, its finger with it.
+  vi.stubGlobal(
+    "PointerEvent",
+    class extends MouseEvent {
+      constructor(type: string, press: PointerEvent) {
+        super(type, press);
+        Object.assign(this, { pointerId: press.pointerId, pointerType: press.pointerType });
+      }
+    },
+  );
+  const done = () => {
+    off();
+    editor.destroy();
+  };
+  return { editor, stage, finger, done };
+}
+
+it("a finger that swipes moves nothing on the slide; one that taps words has the caret there", async () => {
+  const { editor, finger, done } = await underFinger(deckOf(1));
   const before = editor.snapshot().shapes?.[0];
 
   finger("pointerdown", 150, 130);
@@ -399,6 +532,52 @@ it("a finger that swipes moves nothing on the slide; one that taps words has the
   finger("pointerdown", 150, 130);
   finger("pointerup", 151, 130);
   expect(editor.snapshot().selection).toMatchObject({ kind: "text", nodeId: before?.nodeId });
-  off();
-  editor.destroy();
+  done();
+});
+
+it("a second finger that lands once the first has moved takes hold of nothing", async () => {
+  const { editor, stage, finger, done } = await underFinger(deckOf(1));
+  const before = editor.snapshot().shapes?.[0];
+  for (const [x, y] of [
+    [150, 130],
+    [700, 500],
+  ] as const) {
+    finger("pointerdown", 400, 400);
+    finger("pointermove", 400, 420);
+    finger("pointerdown", x, y, 2);
+    finger("pointermove", x + 60, y + 60, 2);
+    expect(editor.snapshot().selection.kind).toBe("none");
+    expect(stage.querySelector(".pptx-surface__marquee")).toBeNull();
+    finger("pointerup", x + 60, y + 60, 2);
+    finger("pointerup", 400, 420);
+  }
+  expect(editor.snapshot().shapes?.[0]).toEqual(before);
+  done();
+});
+
+it("a pinch that starts on an insert button comes closer and inserts nothing", async () => {
+  const { editor, stage, finger, done } = await underFinger(
+    buildPptx({
+      slides: [
+        {
+          layout: "title",
+          shapes:
+            '<p:sp><p:nvSpPr><p:cNvPr id="3" name="Content"/><p:cNvSpPr/><p:nvPr><p:ph idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p/></p:txBody></p:sp>',
+        },
+      ],
+    }),
+  );
+  const button = stage.querySelector("[data-placeholder-insert$='|table']")?.firstElementChild;
+  if (!button) throw new Error("no insert button");
+  const things = () => editor.snapshot().shapes?.map(({ kind, nodeId }) => [kind, nodeId]);
+  const before = things();
+  finger("pointerdown", 600, 380, 1, button);
+  finger("pointerdown", 700, 380, 2);
+  finger("pointermove", 900, 380, 2);
+  finger("pointerup", 900, 380, 2);
+  finger("pointerup", 600, 380);
+  expect(things()).toEqual(before);
+  expect(editor.can({ type: "undo" }).ok).toBe(false);
+  expect(editor.snapshot().zoom).toBeGreaterThan(1);
+  done();
 });

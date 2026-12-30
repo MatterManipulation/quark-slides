@@ -15,7 +15,7 @@ import { useState } from "react";
 import type { CommentRecord, HeldGluons, Region } from "../src/model.js";
 import { Decks } from "../src/service.js";
 import { useDraft } from "./hand/drafts.js";
-import type { SlideBox } from "./Stage.js";
+import { cutAtStage, type SlideBox } from "./Stage.js";
 
 /** Where a comment points on its slide, in points. */
 export type Anchor = { readonly thing: string } | { readonly region: Region } | null;
@@ -402,7 +402,7 @@ export function Pins({
 }) {
   const scale = box.points;
   return (
-    <>
+    <div className="slides-pins" style={cutAtStage(box)}>
       {marked && (
         <span
           className="slides-pin-region"
@@ -453,6 +453,6 @@ export function Pins({
           </span>
         );
       })}
-    </>
+    </div>
   );
 }

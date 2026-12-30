@@ -378,6 +378,11 @@
 .slides-over > * {
   pointer-events: auto;
 }
+.slides-over > .slides-pins {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
 
 /* Comment pins: small accent dots beside what they're on, growing under the pointer. */
 .slides-pin {
@@ -391,6 +396,7 @@
   background: var(--matter-accent);
   box-shadow: 0 1px 3px var(--matter-shadow-color);
   cursor: pointer;
+  pointer-events: auto;
   transition: transform var(--matter-motion-quick) var(--matter-ease-out);
 }
 .slides-pin:hover,

@@ -25,6 +25,8 @@ export function turnedBox(thing: { x: number; y: number; cx: number; cy: number;
 
 /** How far above the selection the bar floats, in pixels. */
 const GAP = 8;
+/** How tall the bar is, at most. */
+const HEIGHT = 40;
 
 /** The person's light formatting, floating over what is selected (`FormatActs`). */
 export function FormatBar({
@@ -43,7 +45,8 @@ export function FormatBar({
   if (!geometry) return null;
   const scale = box.points / EMU_PER_POINT;
   const seen = turnedBox(geometry);
-  const left = Math.max(0, Math.min(box.width - 40, seen.x * scale));
+  // Beside what is selected, and never past the stage's top or left where that is scrolled out.
+  const left = Math.max(0, -box.left, Math.min(box.width - 40, seen.x * scale));
   const top = seen.y * scale;
   const below = top < 56;
   return (
@@ -54,7 +57,9 @@ export function FormatBar({
       data-below={below || undefined}
       style={{
         left,
-        top: below ? (seen.y + seen.cy) * scale + GAP : top - GAP,
+        top: below
+          ? Math.max((seen.y + seen.cy) * scale + GAP, -box.top)
+          : Math.max(top - GAP, HEIGHT - box.top),
       }}
       onPointerDown={(event) => event.preventDefault()}
     >

@@ -20,6 +20,7 @@ import {
   type ReactNode,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -36,7 +37,7 @@ import type { ListedSlide } from "../SlideList.js";
 import { type SlideBox, Stage } from "../Stage.js";
 import { VersionSlide } from "../version-view.js";
 import { openComments } from "../words.js";
-import { commentKey, useDraft } from "./drafts.js";
+import { begunAt, commentKey, useDraft } from "./drafts.js";
 import { EndPageContext } from "./HandLayout.js";
 import { Column, Pager } from "./Slides.js";
 import { Whole } from "./Whole.js";
@@ -81,8 +82,9 @@ export function HandDeck({
   slides: readonly ListedSlide[];
   /** What is on its way, didn't keep or failed. */
   said: ReactNode;
-  /** Comments and versions; `show` brings the slide shown back over them, alone. */
-  panel(show: () => void): ReactNode;
+  /** Comments and versions; `show` brings the slide shown back over them, alone, and `goHere`
+   * makes the slide in sight the one shown and answers it. */
+  panel(show: () => void, goHere: () => string | undefined): ReactNode;
   /** Versions show there, not comments. */
   versions: boolean;
   /** Which showing of a slide, by an agent, is the last. */
@@ -128,6 +130,11 @@ export function HandDeck({
   // Marking a part and comparing are done on one slide.
   const single = alone || drawing || comparing !== undefined;
   const selected = single && snapshot.selection.kind !== "none";
+  // Each slide is opened, or swiped to, whole: closer is a look at one.
+  const looked = single ? slides[current]?.id : undefined;
+  useLayoutEffect(() => {
+    if (looked) editor.setZoom("fit");
+  }, [looked, editor]);
   // On its side a phone has no height for the head and the bar beside a slide.
   const lying = useSyncExternalStore(onTurn, () => sideways().matches);
   const whole = lying && alone && !drawing && comparing === undefined && !selected;
@@ -162,6 +169,11 @@ export function HandDeck({
   /** The slide the words in the bar are about: the one alone, or the one they were begun at. */
   const [asking, setAsking] = useState<string>();
   const asked = !single && slides.some(({ id }) => id === asking) ? asking : slides[current]?.id;
+  /** The field is about to be written in: with nothing in it, what is begun on the slide the
+   * person is at comes first. */
+  const askHere = () => {
+    if (single || !begunAt(askKey(deck.id, asked))) setAsking(here()?.id);
+  };
 
   const waiting = slides.reduce((sum, slide) => sum + slide.comments, 0);
   const hand = useHandOff(deck, waiting, slides[current] && { slide: slides[current].id });
@@ -299,11 +311,8 @@ export function HandDeck({
     <Ask
       deck={deck}
       slide={asked}
-      begin={() => {
-        const slide = here()?.id;
-        setAsking(slide);
-        return slide;
-      }}
+      begin={askHere}
+      stay={() => setAsking(asked)}
       send={hand.send}
       present={present}
     />
@@ -333,6 +342,9 @@ export function HandDeck({
             onOpen={(index) => {
               editor.goToSlide(index);
               setAlone(true);
+            }}
+            onRest={() => {
+              if (document.activeElement instanceof HTMLTextAreaElement) askHere();
             }}
             acts={{
               comment: (slide) => {
@@ -389,7 +401,7 @@ export function HandDeck({
           panel(() => {
             setAlone(true);
             picked();
-          }),
+          }, goHere),
           end,
         )}
       {draft && <CommentSheet deck={deck.id} draft={draft} close={() => setDraft(undefined)} />}
@@ -441,26 +453,30 @@ function CommentSheet({ deck, draft, close }: { deck: string; draft: Draft; clos
   );
 }
 
+const askKey = (deck: string, slide: string | undefined) => `ask/${deck}/${slide}`;
+
 /** Asks the deck's agent for a change in the person's words: a comment on the slide they were
  * begun at, handed over at once. */
 function Ask({
   deck,
   slide,
   begin,
+  stay,
   send,
   present,
 }: {
   deck: DeckRecord;
   /** The slide the words are about. */
   slide: string | undefined;
-  /** The first of them is typed: answers the slide the person is at. */
-  begin(): string | undefined;
+  /** The person is at the field. */
+  begin(): void;
+  /** They write in it: the words are about that slide, wherever the person goes. */
+  stay(): void;
   send: ReturnType<typeof useHandOff>["send"];
   present: WindowLead;
 }) {
   const commenting = useCall(Decks.comment);
-  const keyOf = (at: string | undefined) => `ask/${deck.id}/${at}`;
-  const [words, write] = useDraft(keyOf(slide));
+  const [words, write] = useDraft(askKey(deck.id, slide));
   const ask = async () => {
     const body = words.trim();
     if (!slide || !body) return;
@@ -491,7 +507,11 @@ function Ask({
           placeholder="Ask for a change"
           autoComplete="off"
           value={words}
-          onChange={(event) => write(event.currentTarget.value, keyOf(words ? slide : begin()))}
+          onFocus={begin}
+          onChange={(event) => {
+            stay();
+            write(event.currentTarget.value);
+          }}
         />
       </WindowDock>
     </>

@@ -18,6 +18,17 @@ import { useStill } from "./still.js";
 /** How long a swipe rests before the slide it stopped at is the one shown. */
 const REST_MS = 120;
 
+/** Hears a scroller's scrolling, and calls `rested` once it stops. */
+function useRest(rested: () => void) {
+  const resting = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const rest = useEffectEvent(rested);
+  useEffect(() => () => clearTimeout(resting.current), []);
+  return () => {
+    clearTimeout(resting.current);
+    resting.current = setTimeout(rest, REST_MS);
+  };
+}
+
 /** Whether `at` is in its scroller's sight or a screen from it: what is farther is drawn by
  * nothing, however long the deck. */
 function useNear(at: RefObject<HTMLElement | null>) {
@@ -79,6 +90,7 @@ export function Column({
   at,
   acts,
   onOpen,
+  onRest,
 }: {
   open: OpenDeck;
   slides: readonly ListedSlide[];
@@ -93,7 +105,10 @@ export function Column({
   at: RefObject<HTMLOListElement | null>;
   acts: SlideActs;
   onOpen(index: number): void;
+  /** It was scrolled, and stopped. */
+  onRest(): void;
 }) {
+  const scrolled = useRest(onRest);
   // The slide shown last, or asked for from elsewhere, is in sight.
   useLayoutEffect(() => {
     void shown;
@@ -106,6 +121,7 @@ export function Column({
       aria-label="Slides"
       inert={away}
       style={ratioOf(ratio)}
+      onScroll={scrolled}
     >
       {slides.map((slide) => (
         <ColumnSlide
@@ -217,7 +233,6 @@ export function Pager({
   children: ReactNode;
 }) {
   const pager = useRef<HTMLDivElement>(null);
-  const resting = useRef<ReturnType<typeof setTimeout>>(undefined);
   const shown = () => {
     const at = pager.current;
     return at?.clientWidth ? Math.round(at.scrollLeft / at.clientWidth) : current;
@@ -227,19 +242,16 @@ export function Pager({
     if (at?.clientWidth && Math.round(at.scrollLeft / at.clientWidth) !== current)
       at.scrollLeft = current * at.clientWidth;
   }, [current]);
-  const rest = useEffectEvent(() => {
+  const scrolled = useRest(() => {
     if (shown() !== current) go(shown());
   });
-  useEffect(() => () => clearTimeout(resting.current), []);
   return (
     <div
       ref={pager}
       className="slides-pager slides-scroll"
       style={ratioOf(ratio)}
       onScroll={(event) => {
-        if (event.target !== event.currentTarget) return;
-        clearTimeout(resting.current);
-        resting.current = setTimeout(rest, REST_MS);
+        if (event.target === event.currentTarget) scrolled();
       }}
     >
       {slides.map((slide) => (

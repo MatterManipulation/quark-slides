@@ -415,8 +415,9 @@ function Workspace({
       onChange={(value: Panel) => setPanel(value)}
     />
   );
-  /** `show`, where they are a page of their own, goes back to the slide. */
-  const beside = (shown: Panel, show?: () => void) =>
+  /** `show`, where they are a page of their own, goes back to the slide; `goHere` answers which
+   * is in sight there. */
+  const beside = (shown: Panel, show?: () => void, goHere?: () => string | undefined) =>
     shown === "comments" ? (
       <Comments
         deck={deck.id}
@@ -431,7 +432,7 @@ function Workspace({
         {...(show ? { onShow: show } : {})}
         onStart={() => {
           setDrawing(false);
-          startComment();
+          startComment(undefined, goHere?.());
         }}
         onCancel={() => {
           setDraft(undefined);
@@ -500,12 +501,12 @@ function Workspace({
           snapshot={snapshot}
           slides={slides}
           said={said}
-          panel={(show) => {
+          panel={(show, goHere) => {
             const shown = panel ?? "comments";
             return (
               <div className="slides-panel">
                 {tabs(shown)}
-                {beside(shown, show)}
+                {beside(shown, show, goHere)}
               </div>
             );
           }}

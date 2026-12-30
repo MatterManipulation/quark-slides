@@ -51,10 +51,12 @@ const holds = (selection: EditorSelection, id: string | undefined) =>
 export function followFinger(host: HTMLElement, editor: PptxEditorInstance): () => void {
   /** The finger's press the engine hasn't heard of. */
   let held: PointerEvent | undefined;
+  /** The first finger down is one it hasn't heard of, though it may be a swipe by now. */
+  let unheard = false;
   let giving = false;
-  const give = (press: PointerEvent) => {
+  const give = (press: PointerEvent, on = press.target) => {
     giving = true;
-    press.target?.dispatchEvent(new PointerEvent("pointerdown", press));
+    on?.dispatchEvent(new PointerEvent("pointerdown", press));
     giving = false;
   };
   const under = (event: PointerEvent) => {
@@ -69,13 +71,23 @@ export function followFinger(host: HTMLElement, editor: PptxEditorInstance): () 
   const down = (event: PointerEvent) => {
     if (giving || event.pointerType !== "touch") return;
     if (held) {
-      // The first finger's press selects what is under it, which a pinch doesn't mean.
-      give(held);
+      // The first finger's press selects what is under it, which a pinch doesn't mean; nor does
+      // it mean a button there, so the slide has it.
+      give(held, host.querySelector(".pptx-surface__stage"));
       editor.setSelection({ kind: "none" });
       held = undefined;
+      unheard = false;
       return;
     }
-    if (!event.isPrimary) return;
+    if (!event.isPrimary) {
+      // Beside a finger that swipes, a second alone would be a press of its own.
+      if (unheard) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
+    unheard = false;
     const there = under(event);
     if (!there) return;
     const { layout, at, zoom, selection } = there;
@@ -88,6 +100,7 @@ export function followFinger(host: HTMLElement, editor: PptxEditorInstance): () 
     event.preventDefault();
     event.stopPropagation();
     held = event;
+    unheard = true;
   };
   const move = (event: PointerEvent) => {
     if (held && Math.hypot(event.clientX - held.clientX, event.clientY - held.clientY) > SLOP)

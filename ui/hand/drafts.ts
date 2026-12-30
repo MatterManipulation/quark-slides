@@ -17,16 +17,16 @@ export const begunAt = (key: string): Begun | undefined => begun.get(key);
 export function useDraft(
   key: string,
   anchor?: Anchor,
-): readonly [words: string, write: (words: string, at?: string) => void] {
+): readonly [words: string, write: (words: string) => void] {
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   // Begun on one part and gone on with on another, they are about that one.
   useEffect(() => {
     const kept = begun.get(key);
     if (kept && anchor !== undefined) begun.set(key, { ...kept, anchor });
   }, [key, anchor]);
-  const write = (words: string, at = key) => {
-    if (words) begun.set(at, { words, ...(anchor !== undefined ? { anchor } : {}) });
-    else begun.delete(at);
+  const write = (words: string) => {
+    if (words) begun.set(key, { words, ...(anchor !== undefined ? { anchor } : {}) });
+    else begun.delete(key);
     redraw();
   };
   return [begun.get(key)?.words ?? "", write];
