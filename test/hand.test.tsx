@@ -91,6 +91,26 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** What `followFinger` gives the engine is the press it held, its finger with it. */
+const stubPress = () =>
+  vi.stubGlobal(
+    "PointerEvent",
+    class extends MouseEvent {
+      constructor(type: string, press: PointerEvent) {
+        super(type, press);
+        const { pointerId, pointerType, isPrimary } = press;
+        Object.assign(this, { pointerId, pointerType, isPrimary });
+      }
+    },
+  );
+/** A finger's event, the first one's or another's. */
+const touchOf = (type: string, pointerId: number, at?: MouseEventInit) =>
+  Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, ...at }), {
+    pointerId,
+    pointerType: "touch",
+    isPrimary: pointerId === 1,
+  });
+
 const at = "2026-12-30T00:00:00.000Z";
 const agent = { id: "a1", kind: "matter", name: "Matter's agent" } as const;
 const record = (over: Partial<DeckRecord> = {}): DeckRecord => ({
@@ -525,6 +545,63 @@ it("the left edge of a slide alone is the page's, for Back, and a tap there stil
   Reflect.deleteProperty(document, "elementsFromPoint");
 });
 
+it("the edge lets go while a finger is on the slide, so a second there pinches, until all are up", async () => {
+  await inHand(deckPlace);
+  await press(column()?.querySelector("button"));
+  const edge = () => host.querySelector(".slides-edge");
+  const slide = host.querySelector(".slides-live .pptx-surface__stage");
+  if (!slide) throw new Error("no slide");
+  slide.getBoundingClientRect = () => new DOMRect(0, 0, 960, 540);
+  stubPress();
+  const given = vi.fn();
+  slide.addEventListener("pointerdown", given);
+  const finger = (type: string, pointerId: number, on: Element) =>
+    act(async () => {
+      on.dispatchEvent(touchOf(type, pointerId));
+    });
+  // The engine is given the first finger's press as the second lands: neither is a new finger.
+  await finger("pointerdown", 1, slide);
+  expect(edge()).toBeNull();
+  await finger("pointerdown", 2, slide);
+  expect(given).toHaveBeenCalledTimes(2);
+  await finger("pointerup", 1, slide);
+  expect(edge()).toBeNull();
+  await finger("pointercancel", 2, slide);
+  expect(edge()).not.toBeNull();
+
+  // Nor is a tap's, given as it lifts.
+  given.mockClear();
+  await finger("pointerdown", 1, slide);
+  expect(edge()).toBeNull();
+  await finger("pointerup", 1, slide);
+  expect(given).toHaveBeenCalledOnce();
+  expect(edge()).not.toBeNull();
+});
+
+it("a pinch that starts at the edge leaves the slide as it is, also once it lifts", async () => {
+  await inHand(deckPlace);
+  await press(column()?.querySelector("button"));
+  const edge = host.querySelector(".slides-edge");
+  const slide = host.querySelector(".slides-live .pptx-surface__stage");
+  if (!edge || !slide) throw new Error("no edge over a slide");
+  const heard: string[] = [];
+  for (const type of ["pointerdown", "click"]) slide.addEventListener(type, () => heard.push(type));
+  document.elementsFromPoint = () => [edge, slide];
+  vi.stubGlobal("PointerEvent", MouseEvent);
+  const finger = (type: string, pointerId: number, on: Element) =>
+    act(async () => {
+      on.dispatchEvent(touchOf(type, pointerId));
+    });
+  await finger("pointerdown", 1, edge);
+  await finger("pointerdown", 2, slide);
+  expect(host.querySelector(".slides-edge")).toBe(edge);
+  await finger("pointerup", 2, slide);
+  await finger("pointerup", 1, edge);
+  await finger("click", 1, edge);
+  expect(heard).toEqual([]);
+  Reflect.deleteProperty(document, "elementsFromPoint");
+});
+
 it("a part is marked from the slide's very edge", async () => {
   const { frame } = await inHand(deckPlace);
   await press(column()?.querySelector("button"));
@@ -641,20 +718,9 @@ async function underFinger(bytes: Uint8Array) {
   drawn.getBoundingClientRect = () => new DOMRect(0, 0, width, (width * 9) / 16);
   const off = followFinger(stage, editor);
   const finger = (type: string, x: number, y: number, pointerId = 1, on: Element = drawn) => {
-    const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
-    Object.assign(event, { pointerId, pointerType: "touch", isPrimary: pointerId === 1 });
-    on.dispatchEvent(event);
+    on.dispatchEvent(touchOf(type, pointerId, { clientX: x, clientY: y }));
   };
-  // What `followFinger` gives the engine is the press it held, its finger with it.
-  vi.stubGlobal(
-    "PointerEvent",
-    class extends MouseEvent {
-      constructor(type: string, press: PointerEvent) {
-        super(type, press);
-        Object.assign(this, { pointerId: press.pointerId, pointerType: press.pointerType });
-      }
-    },
-  );
+  stubPress();
   const done = () => {
     off();
     editor.destroy();
