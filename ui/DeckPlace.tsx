@@ -228,6 +228,7 @@ function Workspace({
   }, [snapshot.status, params.slide, ids, open, navigate, deck.id]);
 
   // A slide asked for by `matter_slides_show`: moves the open window in place.
+  const [shown, setShown] = useState<string>();
   useEffect(() => {
     if (snapshot.status !== "ready" || !show) return;
     const key = `${open.on}:${deck.id}`;
@@ -236,6 +237,7 @@ function Workspace({
     if (at < 0) return;
     consumedShow.set(key, show.id);
     open.editor.goToSlide(at);
+    setShown(show.id);
   }, [snapshot.status, show, open, deck.id, ids]);
 
   const slides: ListedSlide[] = ids.map((id, index) => ({
@@ -512,7 +514,7 @@ function Workspace({
             );
           }}
           versions={panel === "versions"}
-          shown={show?.id}
+          shown={shown}
           arriving={params.slide}
           over={over}
           drawing={drawing}

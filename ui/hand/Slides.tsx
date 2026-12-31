@@ -107,9 +107,9 @@ export function Column({
   /** One is being edited over it. */
   still: boolean;
   at: RefObject<HTMLOListElement | null>;
-  /** It was brought to the slide shown, and the person hasn't scrolled it since: they are at that
-   * one, also where the column's end keeps it from the top. */
-  brought: RefObject<boolean>;
+  /** The slide it was brought to, until the person scrolls it: they are at that one, also where
+   * the column's end keeps it from the top. */
+  brought: RefObject<string | undefined>;
   acts: SlideActs;
   onOpen(index: number): void;
   /** It was scrolled, and stopped. */
@@ -139,10 +139,13 @@ export function Column({
     });
   }, [arrived]);
   // Not for each slide made the editor's, as by a comment from its menu: only what goes to one.
+  const hold = useEffectEvent(() => {
+    brought.current = arriving ?? slides[current]?.id;
+  });
   useLayoutEffect(() => {
     void [shown, arriving];
-    if (!away) brought.current = true;
-  }, [away, shown, arriving, brought]);
+    if (!away) hold();
+  }, [away, shown, arriving]);
   return (
     <ol
       ref={at}
@@ -151,7 +154,7 @@ export function Column({
       inert={away}
       style={ratioOf(ratio)}
       onScroll={() => {
-        if (!own.current) brought.current = false;
+        if (!own.current) brought.current = undefined;
         own.current = false;
         scrolled();
       }}

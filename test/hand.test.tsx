@@ -372,16 +372,22 @@ it("Present starts at the slide the deck came back to, also near its end, until 
     await act(async () => lead.onSelect?.());
     return went.at(-1);
   };
+  /** Begins a comment on slide `index` from its menu, which goes nowhere, and cancels it. */
+  const commentAt = async (index: number) => {
+    const slide = column()?.children[index]?.querySelector("button");
+    await act(async () => slide?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })));
+    await press(named("Comment on this slide"));
+    expect(sheet()).not.toBeNull();
+    await press(named("Cancel"));
+  };
   expect(top).toBe(250);
+  expect(await present()).toMatchObject({ view: "present", params: { slide: slides[2] } });
+  await commentAt(0);
   expect(await present()).toMatchObject({ view: "present", params: { slide: slides[2] } });
   top = 240;
   await act(async () => heard());
   expect(await present()).toMatchObject({ view: "present", params: { slide: slides[1] } });
-  // Commenting on another slide from its menu goes nowhere.
-  const first = column()?.children[0]?.querySelector("button");
-  await act(async () => first?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })));
-  await press(named("Comment on this slide"));
-  expect(sheet()).not.toBeNull();
+  await commentAt(2);
   expect(await present()).toMatchObject({ view: "present", params: { slide: slides[1] } });
   for (const mock of mocks) mock.mockRestore();
 });
