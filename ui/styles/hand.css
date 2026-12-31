@@ -140,11 +140,19 @@
   scrollbar-width: none;
   touch-action: pan-x;
 }
+/* As wide as Matter takes a finger for Back (`EDGE` in its edge-drag.ts), which it tells no quark. */
+.slides-edge {
+  position: absolute;
+  inset: 0 auto var(--matter-bar-room) 0;
+  z-index: 1;
+  width: 24px;
+  touch-action: none;
+}
 /* On its side, a slide alone has the whole screen (`useFullPage`). */
 .slides-hand[data-whole] {
   margin-bottom: 0;
 }
-.slides-hand[data-whole] .slides-pager {
+.slides-hand[data-whole] :is(.slides-pager, .slides-edge) {
   bottom: 0;
 }
 

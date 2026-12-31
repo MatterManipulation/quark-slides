@@ -492,6 +492,47 @@ it("a slide opened, or swiped to, is whole again after another was looked at clo
   expect(fitted()).toBe(true);
 });
 
+it("the left edge of a slide alone is the page's, for Back, and a tap there still the slide's", async () => {
+  await inHand(deckPlace);
+  await press(column()?.querySelectorAll("button")[1]);
+  const pager = host.querySelector(".slides-pager");
+  const edge = host.querySelector<HTMLElement>(".slides-edge");
+  // Matter's Back passes by a finger on what was scrolled across, as the pager is.
+  expect(edge && pager?.contains(edge)).toBe(false);
+
+  const under = host.querySelector(".slides-live .pptx-surface__stage");
+  if (!edge || !under) throw new Error("no edge over a slide");
+  const heard: string[] = [];
+  for (const type of ["pointerdown", "pointerup", "click"])
+    under.addEventListener(type, (event) => {
+      const { clientX, clientY } = event as MouseEvent;
+      heard.push(`${type} ${clientX},${clientY}`);
+    });
+  document.elementsFromPoint = () => [edge, under];
+  vi.stubGlobal("PointerEvent", MouseEvent);
+  const finger = (type: string) => {
+    const at = { bubbles: true, cancelable: true, clientX: 12, clientY: 90 };
+    const event = new MouseEvent(type, at);
+    edge.dispatchEvent(event);
+    return event;
+  };
+  // One that goes across ends in no click: the slide hears nothing of it.
+  expect(finger("pointerdown").defaultPrevented).toBe(true);
+  finger("pointerup");
+  expect(heard).toEqual([]);
+  finger("click");
+  expect(heard).toEqual(["pointerdown 12,90", "pointerup 12,90", "click 12,90"]);
+  Reflect.deleteProperty(document, "elementsFromPoint");
+});
+
+it("a part is marked from the slide's very edge", async () => {
+  const { frame } = await inHand(deckPlace);
+  await press(column()?.querySelector("button"));
+  expect(host.querySelector(".slides-edge")).not.toBeNull();
+  await choose(frame, "Comment on a part");
+  expect(host.querySelector(".slides-edge")).toBeNull();
+});
+
 it("a part is marked where it is drawn, also on a slide zoomed and scrolled", async () => {
   const { port, frame, slides } = await inHand(deckPlace);
   await press(column()?.children[0]?.querySelector("button"));
@@ -653,6 +694,18 @@ it("a second finger that lands once the first has moved takes hold of nothing", 
     finger("pointerup", x + 60, y + 60, 2);
     finger("pointerup", 400, 420);
   }
+  expect(editor.snapshot().shapes?.[0]).toEqual(before);
+  done();
+});
+
+it("a second finger takes hold of nothing where the first is beside the slide, as at the page's edge", async () => {
+  const { editor, finger, done } = await underFinger(deckOf(1));
+  const before = editor.snapshot().shapes?.[0];
+  finger("pointerdown", 12, 130, 1, host);
+  finger("pointerdown", 150, 130, 2);
+  finger("pointermove", 210, 190, 2);
+  finger("pointerup", 210, 190, 2);
+  expect(editor.snapshot().selection.kind).toBe("none");
   expect(editor.snapshot().shapes?.[0]).toEqual(before);
   done();
 });

@@ -39,6 +39,7 @@ import { VersionSlide } from "../version-view.js";
 import { openComments } from "../words.js";
 import { begunAt, commentKey, useDraft } from "./drafts.js";
 import { EndPageContext } from "./HandLayout.js";
+import { PageEdge } from "./PageEdge.js";
 import { Column, Pager } from "./Slides.js";
 import { Whole } from "./Whole.js";
 
@@ -402,6 +403,8 @@ export function HandDeck({
               </div>
             </Pager>
           )}
+          {/* A part is marked from the slide's very edge. */}
+          {single && !drawing && <PageEdge />}
         </div>
       )}
       {dock}

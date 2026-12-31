@@ -102,6 +102,11 @@ export function followFinger(host: HTMLElement, editor: PptxEditorInstance): () 
     held = event;
     unheard = true;
   };
+  /** A first finger beside the slide, as at the page's edge, is one the engine hasn't heard of. */
+  const beside = (event: PointerEvent) => {
+    if (event.isPrimary && !host.contains(event.target as Node))
+      unheard = event.pointerType === "touch";
+  };
   const move = (event: PointerEvent) => {
     if (held && Math.hypot(event.clientX - held.clientX, event.clientY - held.clientY) > SLOP)
       held = undefined;
@@ -123,12 +128,14 @@ export function followFinger(host: HTMLElement, editor: PptxEditorInstance): () 
   const pinch = (event: TouchEvent) => {
     if (event.touches.length > 1 && event.cancelable) event.preventDefault();
   };
+  host.ownerDocument.addEventListener("pointerdown", beside, true);
   host.addEventListener("pointerdown", down, true);
   host.addEventListener("pointermove", move, true);
   host.addEventListener("pointerup", up, true);
   host.addEventListener("pointercancel", cancel, true);
   host.addEventListener("touchstart", pinch, { passive: false });
   return () => {
+    host.ownerDocument.removeEventListener("pointerdown", beside, true);
     host.removeEventListener("pointerdown", down, true);
     host.removeEventListener("pointermove", move, true);
     host.removeEventListener("pointerup", up, true);
