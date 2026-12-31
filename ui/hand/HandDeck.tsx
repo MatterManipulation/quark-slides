@@ -123,6 +123,7 @@ export function HandDeck({
   const [sheet, setSheet] = useState<"notes" | "rename" | "delete">();
   const [box, setBox] = useState<{ readonly width: number; readonly height: number }>();
   const column = useRef<HTMLOListElement>(null);
+  const brought = useRef(false);
   const { at: end, setVersions } = useContext(EndPageContext);
   useEffect(() => {
     setVersions(versions);
@@ -152,9 +153,10 @@ export function HandDeck({
     else if (selected) letGo();
     else setAlone(false);
   }, single && inSight);
-  /** The slide the person is at: the one alone, else the first the column shows. */
+  /** The slide the person is at: the one alone, or the one the column was brought to until they
+   * scroll it, else the first it shows. */
   const here = (): ListedSlide | undefined => {
-    if (single) return slides[current];
+    if (single || brought.current) return slides[current];
     const list = column.current;
     const top = list?.getBoundingClientRect().top ?? 0;
     const first = [...(list?.children ?? [])].findIndex((each) => {
@@ -343,6 +345,7 @@ export function HandDeck({
             arriving={arriving}
             still={selected}
             at={column}
+            brought={brought}
             onOpen={(index) => {
               editor.goToSlide(index);
               setAlone(true);

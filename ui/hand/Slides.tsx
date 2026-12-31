@@ -89,6 +89,7 @@ export function Column({
   arriving,
   still,
   at,
+  brought,
   acts,
   onOpen,
   onRest,
@@ -106,25 +107,42 @@ export function Column({
   /** One is being edited over it. */
   still: boolean;
   at: RefObject<HTMLOListElement | null>;
+  /** It was brought to the slide shown, and the person hasn't scrolled it since: they are at that
+   * one, also where the column's end keeps it from the top. */
+  brought: RefObject<boolean>;
   acts: SlideActs;
   onOpen(index: number): void;
   /** It was scrolled, and stopped. */
   onRest(): void;
 }) {
   const scrolled = useRest(onRest);
+  /** The next scroll heard is the one made here, not the person's. */
+  const own = useRef(false);
+  const bring = useEffectEvent((index: number, to: (slide: Element, list: Element) => void) => {
+    const list = at.current;
+    const slide = list?.children[index];
+    if (!list || !slide) return;
+    const from = list.scrollTop;
+    to(slide, list);
+    if (list.scrollTop !== from) own.current = true;
+  });
   // The slide shown last, or asked for from elsewhere, is in sight.
   useLayoutEffect(() => {
     void shown;
-    if (!away) at.current?.children[current]?.scrollIntoView?.({ block: "nearest" });
-  }, [current, away, shown, at]);
+    if (!away) bring(current, (slide) => slide.scrollIntoView?.({ block: "nearest" }));
+  }, [current, away, shown]);
   // Come to at a slide, the deck has it at the top: the one the person is at, not only in sight.
   const arrived = slides.findIndex(({ id }) => id === arriving);
   useLayoutEffect(() => {
-    const list = at.current;
-    const slide = list?.children[arrived];
-    if (list && slide)
+    bring(arrived, (slide, list) => {
       list.scrollTop += slide.getBoundingClientRect().top - list.getBoundingClientRect().top;
-  }, [arrived, at]);
+    });
+  }, [arrived]);
+  // Not for each slide made the editor's, as by a comment from its menu: only what goes to one.
+  useLayoutEffect(() => {
+    void [shown, arriving];
+    if (!away) brought.current = true;
+  }, [away, shown, arriving, brought]);
   return (
     <ol
       ref={at}
@@ -132,7 +150,11 @@ export function Column({
       aria-label="Slides"
       inert={away}
       style={ratioOf(ratio)}
-      onScroll={scrolled}
+      onScroll={() => {
+        if (!own.current) brought.current = false;
+        own.current = false;
+        scrolled();
+      }}
     >
       {slides.map((slide) => (
         <ColumnSlide

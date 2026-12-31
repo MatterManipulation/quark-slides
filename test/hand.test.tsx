@@ -136,9 +136,10 @@ async function inHand(
   const client = testClient({ fileUrl: (path) => `http://deck${path}` });
   const frame = testFrame({ hand: true });
   const peers = testPeers([{ name: "Here", port }], { views });
-  await act(async () => root.render(peers.window(frame.wrap(place(client))).element));
+  const window = peers.window(frame.wrap(place(client)));
+  await act(async () => root.render(window.element));
   await settle();
-  return { port, frame, slides: slideIds(bytes) };
+  return { port, frame, slides: slideIds(bytes), went: window.navigationRequests };
 }
 const deckPlace = (client: ReturnType<typeof testClient>) => (
   <DeckPlace client={client} params={{ id: "d1" }} />
@@ -173,11 +174,15 @@ const choose = (frame: ReturnType<typeof testFrame>, label: string) =>
     act.onSelect();
   });
 /** Scrolls the column to slide `first`, each of them 200 high: jsdom lays nothing out. */
-const scrolledTo = (first: number) =>
-  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+const scrolledTo = (first: number) => {
+  column()?.dispatchEvent(new Event("scroll"));
+  return vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+    this: Element,
+  ) {
     const at = [...(column()?.children ?? [])].indexOf(this);
     return at < 0 ? new DOMRect(0, 0, 360, 600) : new DOMRect(0, (at - first) * 200, 360, 200);
   });
+};
 const sheet = () =>
   document.querySelector<HTMLTextAreaElement>('[role=dialog] textarea[aria-label^="On "]');
 const field = () =>
@@ -337,6 +342,48 @@ it("a deck come back to at a slide, as from presenting, has it at the top of the
   await inHand((client) => <DeckPlace client={client} params={{ id: "d1", slide: "258" }} />);
   expect(column()?.scrollTop).toBe(400);
   layout.mockRestore();
+});
+
+it("Present starts at the slide the deck came back to, also near its end, until the person scrolls", async () => {
+  // Three slides, 200 high each, in a column of 350: it scrolls no farther than 250, where the
+  // second is the first in sight.
+  let top = 0;
+  const heard = () => column()?.dispatchEvent(new Event("scroll"));
+  const mocks = [
+    vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(() => top),
+    // As in a browser, the page's own scrolling is heard too, a moment later.
+    vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation((to) => {
+      top = Math.min(250, to);
+      queueMicrotask(heard);
+    }),
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: Element,
+    ) {
+      const at = [...(column()?.children ?? [])].indexOf(this);
+      return at < 0 ? new DOMRect(0, 0, 360, 350) : new DOMRect(0, at * 200 - top, 360, 200);
+    }),
+  ];
+  const { frame, slides, went } = await inHand((client) => (
+    <DeckPlace client={client} params={{ id: "d1", slide: "258" }} />
+  ));
+  const present = async () => {
+    const lead = frame.actions().dock;
+    if (!lead || !("onSelect" in lead)) throw new Error("no Present");
+    await act(async () => lead.onSelect?.());
+    return went.at(-1);
+  };
+  expect(top).toBe(250);
+  expect(await present()).toMatchObject({ view: "present", params: { slide: slides[2] } });
+  top = 240;
+  await act(async () => heard());
+  expect(await present()).toMatchObject({ view: "present", params: { slide: slides[1] } });
+  // Commenting on another slide from its menu goes nowhere.
+  const first = column()?.children[0]?.querySelector("button");
+  await act(async () => first?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })));
+  await press(named("Comment on this slide"));
+  expect(sheet()).not.toBeNull();
+  expect(await present()).toMatchObject({ view: "present", params: { slide: slides[1] } });
+  for (const mock of mocks) mock.mockRestore();
 });
 
 it("a slide asked for a second time is gone to again", async () => {
