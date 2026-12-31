@@ -41,6 +41,7 @@ export function SlideSvg({
   alt: string;
 }) {
   const [src, setSrc] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
   // The SVG names its faces, so the same SVG is the same picture, though every answer lists them
   // anew. One with pictures kept as files is built at each answer: one that didn't load may now.
   const files = preview.pictures.length > 0 ? preview.pictures : NO_PICTURES;
@@ -54,6 +55,7 @@ export function SlideSvg({
   useEffect(() => {
     if (!preview.svg) {
       setSrc(null);
+      setLoaded(false);
       return;
     }
     let cancelled = false;
@@ -72,9 +74,14 @@ export function SlideSvg({
   }, [preview.svg, files]);
 
   if (!src) return null;
+  // WebKit paints an SVG on its way before its faces are ready, without the words, and not again
+  // once they are: its first paint waits until it is whole.
   return (
     <img
       className="slides-preview-img"
+      style={loaded ? undefined : { visibility: "hidden" }}
+      onLoad={() => setLoaded(true)}
+      onError={() => setLoaded(true)}
       src={src}
       alt={alt}
       width={preview.width}
