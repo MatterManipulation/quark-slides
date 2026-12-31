@@ -65,6 +65,7 @@ export function HandDeck({
   panel,
   versions,
   shown,
+  arriving,
   over,
   drawing,
   setDrawing,
@@ -89,6 +90,8 @@ export function HandDeck({
   versions: boolean;
   /** Which showing of a slide, by an agent, is the last. */
   shown: string | undefined;
+  /** The slide the deck is come to at, while it is asked for. */
+  arriving: string | undefined;
   over(box: SlideBox): ReactNode;
   drawing: boolean;
   setDrawing(drawing: boolean): void;
@@ -337,6 +340,7 @@ export function HandDeck({
             current={current}
             away={single}
             shown={shown}
+            arriving={arriving}
             still={selected}
             at={column}
             onOpen={(index) => {

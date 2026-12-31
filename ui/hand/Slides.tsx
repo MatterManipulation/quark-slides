@@ -86,6 +86,7 @@ export function Column({
   current,
   away,
   shown,
+  arriving,
   still,
   at,
   acts,
@@ -100,6 +101,8 @@ export function Column({
   away: boolean;
   /** Which showing of a slide, by an agent, is the last. */
   shown: string | undefined;
+  /** The slide the deck is come to at, as from presenting, while it is asked for. */
+  arriving: string | undefined;
   /** One is being edited over it. */
   still: boolean;
   at: RefObject<HTMLOListElement | null>;
@@ -114,6 +117,14 @@ export function Column({
     void shown;
     if (!away) at.current?.children[current]?.scrollIntoView?.({ block: "nearest" });
   }, [current, away, shown, at]);
+  // Come to at a slide, the deck has it at the top: the one the person is at, not only in sight.
+  const arrived = slides.findIndex(({ id }) => id === arriving);
+  useLayoutEffect(() => {
+    const list = at.current;
+    const slide = list?.children[arrived];
+    if (list && slide)
+      list.scrollTop += slide.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  }, [arrived, at]);
   return (
     <ol
       ref={at}

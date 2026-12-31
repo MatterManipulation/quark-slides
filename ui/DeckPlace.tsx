@@ -218,6 +218,7 @@ function Workspace({
   // once the deck is open, then cleared from params so `show` reuses this window by deck id.
   const asked = useRef<string | undefined>(undefined);
   useEffect(() => {
+    if (!params.slide) asked.current = undefined;
     if (snapshot.status !== "ready" || !params.slide || asked.current === params.slide) return;
     const at = ids.indexOf(params.slide);
     if (at < 0) return;
@@ -512,6 +513,7 @@ function Workspace({
           }}
           versions={panel === "versions"}
           shown={show?.id}
+          arriving={params.slide}
           over={over}
           drawing={drawing}
           setDrawing={setDrawing}

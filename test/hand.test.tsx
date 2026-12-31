@@ -2,7 +2,7 @@
 // Slides in the hand: the slides are the page, one alone a tap away with its words edited in
 // place, the deck's agent asked from the bar, and only what is near the screen drawn.
 import { testClient, testFrame, testPeers, testWindowPort } from "@matter/testing";
-import { act, type ReactNode } from "react";
+import { act, type ReactNode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createPptxEditor } from "../engine/core/src/editor/pptx-editor.ts";
@@ -329,6 +329,29 @@ it("Back keeps a comment begun, words and place, until it is sent or cancelled",
   await press(named("Cancel"));
   await choose(frame, "Comment on this slide");
   expect(sheet()?.value).toBe("");
+});
+
+it("a deck come back to at a slide, as from presenting, has it at the top of the column", async () => {
+  // The third slide is partly in sight from the top: being in sight is not enough.
+  const layout = scrolledTo(0);
+  await inHand((client) => <DeckPlace client={client} params={{ id: "d1", slide: "258" }} />);
+  expect(column()?.scrollTop).toBe(400);
+  layout.mockRestore();
+});
+
+it("a slide asked for a second time is gone to again", async () => {
+  let ask: (slide?: string) => void = () => {};
+  const Asked = ({ client }: { client: ReturnType<typeof testClient> }) => {
+    const [slide, setSlide] = useState<string | undefined>("258");
+    ask = setSlide;
+    return <DeckPlace client={client} params={{ id: "d1", ...(slide ? { slide } : {}) }} />;
+  };
+  await inHand((client) => <Asked client={client} />);
+  await act(async () => ask(undefined));
+  await press(column()?.children[0]?.querySelector("button"));
+  expect(alone()).toBe("Slide 1 of 3");
+  await act(async () => ask("258"));
+  expect(alone()).toBe("Slide 3 of 3");
 });
 
 it("each time an agent shows a slide the column goes to it, also the one shown last", async () => {
