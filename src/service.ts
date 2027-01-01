@@ -285,7 +285,7 @@ const deckSummary = Schema.Struct({
   latestVersion: VersionNumber,
   openComments: Schema.Int,
 });
-const thing = Schema.Struct({
+const plainThing = Schema.Struct({
   id: Schema.String,
   type: Schema.String,
   box: Schema.Array(Schema.Finite).annotate({
@@ -330,6 +330,23 @@ const thing = Schema.Struct({
   rotation: Schema.optionalKey(Schema.Finite),
   hidden: Schema.optionalKey(Schema.Literal(true)),
   alt: Schema.optionalKey(Schema.String),
+  missing: Schema.optionalKey(
+    Schema.Literal(true).annotate({
+      description: "True when the picture's file isn't in the deck.",
+    }),
+  ),
+});
+type PlainThing = typeof plainThing.Type;
+export interface Thing extends PlainThing {
+  readonly things?: readonly Thing[];
+}
+const thing: Schema.Codec<Thing> = Schema.Struct({
+  ...plainThing.fields,
+  things: Schema.optionalKey(
+    Schema.Array(Schema.suspend((): Schema.Codec<Thing> => thing)).annotate({
+      description: "What a group holds, boxes on the slide too.",
+    }),
+  ),
 });
 const full = Schema.optionalKey(Schema.Boolean);
 const commentOut = Schema.Struct({

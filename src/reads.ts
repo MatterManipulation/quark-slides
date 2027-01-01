@@ -29,6 +29,7 @@ import {
   type SlideRef,
   textOf,
 } from "../engine/core/src/store/index.ts";
+import type { Thing } from "./service.js";
 
 /** Text as an agent writes it: the protocol reads paragraphs apart with `\r`, as PowerPoint
  * does, and takes `\n`. */
@@ -231,14 +232,15 @@ const tableOverflow = (top: number, height: number, drawn: number, slideHeight: 
 
 /** A slide's things, back to front: each one's id, kind, box `[left, top, width, height]` in
  * points, text or table cells, fill, outline and text colour, and why its text overflows;
- * with `full`, its name, font, rotation and alt text too; with `lines`, each text box's lines. */
+ * with `full`, its name, font, rotation and alt text too; with `lines`, each text box's lines.
+ * A group holds its own `things`, their boxes on the slide as every other's. */
 export const thingsOf = (
   host: AutomationHost,
-  slide: AutomationHandle,
+  container: AutomationHandle,
   options: { readonly measures: boolean; readonly full?: boolean; readonly lines?: boolean },
-) => {
+): Thing[] => {
   const slideHeight = options.measures ? sizeOf(host).height : 0;
-  const things = handles(ask(host, [{ op: "listShapes", container: slide }])[0]);
+  const things = handles(ask(host, [{ op: "listShapes", container }])[0]);
   return things.flatMap((shape) => {
     const [read] = ask(host, [{ op: "readShape", shape }]);
     if (read?.kind !== "shape") return [];
@@ -324,6 +326,7 @@ export const thingsOf = (
         ...(indent ? { indent } : {}),
         ...(overflows ? { overflows } : {}),
         ...(laidLines ? { lines: laidLines } : {}),
+        ...(it.missing ? { missing: true as const } : {}),
         ...(options.full
           ? {
               name: it.name,
@@ -333,17 +336,23 @@ export const thingsOf = (
               ...(it.altTextDescription ? { alt: it.altTextDescription } : {}),
             }
           : {}),
+        // A hidden group hides what it holds: nothing in it overflows.
+        ...(it.type === "group"
+          ? {
+              things: thingsOf(host, shape, {
+                ...options,
+                measures: options.measures && it.visible,
+              }),
+            }
+          : {}),
       },
     ];
   });
 };
 
-/** The kind of each thing on a slide. */
-export const kindsOf = (host: AutomationHost, slide: AutomationHandle) =>
-  handles(ask(host, [{ op: "listShapes", container: slide }])[0]).flatMap((shape) => {
-    const [read] = ask(host, [{ op: "readShape", shape }]);
-    return read?.kind === "shape" ? [read.shape.type] : [];
-  });
+/** Things and all that their groups hold, each on its own. */
+export const flatten = (things: readonly Thing[]): Thing[] =>
+  things.flatMap((thing) => [thing, ...flatten(thing.things ?? [])]);
 
 /** A slide's speaker notes, or undefined for none. */
 export const notesOf = (host: AutomationHost, slide: AutomationHandle) => {

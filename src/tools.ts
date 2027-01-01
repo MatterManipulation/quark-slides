@@ -61,7 +61,7 @@ import {
   facesOf,
   fingerprintOf,
   fingerprintsOf,
-  kindsOf,
+  flatten,
   layoutsOf,
   notesOf,
   sizeOf,
@@ -281,7 +281,7 @@ export const makeTools = (open: Open, pages: Pages) => {
           layout: layoutName?.kind === "layout" ? layoutName.layout.name : "",
           things,
           ...(notes ? { notes } : {}),
-          next: things.some((thing) => thing.overflows)
+          next: flatten(things).some((thing) => thing.overflows)
             ? "Text overflows its box, or will in PowerPoint: shorten it or give the box more room, then look."
             : "Change it with matter_slides_edit, giving this fingerprint in read.",
         };
@@ -311,13 +311,15 @@ export const makeTools = (open: Open, pages: Pages) => {
         );
         if (!svg) return yield* new SlideNotFound({ slide });
         yield* keepPictures(svg.files);
+        const things = flatten(thingsOf(live.host, found.handle, { measures: true }));
         return {
           ...svg,
           number: found.number,
           fingerprint: fingerprintOf(live.store.package, found.id) ?? "",
-          placeheld: kindsOf(live.host, found.handle).some((kind) => PLACEHELD.has(kind)),
-          overflowing: thingsOf(live.host, found.handle, { measures: true }).flatMap(
-            ({ id, overflows }) => (overflows ? [{ id, overflows }] : []),
+          placeheld: things.some(({ type }) => PLACEHELD.has(type)),
+          missing: things.flatMap(({ id, missing }) => (missing ? [`thing ${id}`] : [])),
+          overflowing: things.flatMap(({ id, overflows }) =>
+            overflows ? [{ id, overflows }] : [],
           ),
         };
       }),
@@ -328,12 +330,15 @@ export const makeTools = (open: Open, pages: Pages) => {
     const placeholders = painted.placeheld
       ? " Charts, diagrams and media show as placeholders here; PowerPoint draws them."
       : "";
+    const missing = painted.missing.length
+      ? ` The picture file is missing for ${painted.missing.join(", ")}: give it one with replacePicture.`
+      : "";
     return {
       deck: deck.id,
       slide,
       number: painted.number,
       fingerprint: painted.fingerprint,
-      summary: `Slide ${painted.number} of ${deck.name}.${placeholders}${overflowNote(painted.overflowing)}`,
+      summary: `Slide ${painted.number} of ${deck.name}.${placeholders}${missing}${overflowNote(painted.overflowing)}`,
     };
   });
 
@@ -423,7 +428,7 @@ export const makeTools = (open: Open, pages: Pages) => {
           flagged ??= changed.flatMap((id) => {
             const slide = slideById(live.host, id);
             const things = slide
-              ? thingsOf(live.host, slide.handle, { measures: true }).flatMap((thing) =>
+              ? flatten(thingsOf(live.host, slide.handle, { measures: true })).flatMap((thing) =>
                   thing.overflows ? [thing.id] : [],
                 )
               : [];
