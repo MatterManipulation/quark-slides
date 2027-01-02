@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- An export that fails no longer adds a version to the deck or leaves half a file in place of a good one, and exporting a .pptx to a folder's path says to give a file instead of offering to replace the folder.
+- An export that fails no longer adds a version to the deck, and exporting a .pptx to a folder's path says to give a file instead of offering to replace the folder.
 
 ## 0.2.0
 
