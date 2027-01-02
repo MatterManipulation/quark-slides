@@ -219,6 +219,15 @@ export const thingBoxes = (pkg: PptxPackage, index: number) => {
   return boxes;
 };
 
-/** The `p:cNvPr/@id` of the element with node id `nodeId` on slide `index`. */
-export const drawingIdOf = (pkg: PptxPackage, index: number, nodeId: string) =>
-  resolveSlide(pkg, index)?.elements.find((el) => el.nodeId === nodeId)?.drawingId;
+/** The `p:cNvPr/@id` of the element with node id `nodeId` on slide `index`, in a group too. */
+export const drawingIdOf = (pkg: PptxPackage, index: number, nodeId: string) => {
+  const within = (elements: readonly ResolvedElement[]): string | undefined => {
+    for (const el of elements) {
+      if (el.nodeId === nodeId) return el.drawingId;
+      const inner = el.kind === "group" ? within(el.children) : undefined;
+      if (inner !== undefined) return inner;
+    }
+    return undefined;
+  };
+  return within(resolveSlide(pkg, index)?.elements ?? []);
+};

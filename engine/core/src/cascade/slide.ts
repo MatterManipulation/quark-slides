@@ -766,12 +766,14 @@ function resolveElement(
         if (r) kids.push(r);
       }
       const cNvPr = nonVisualProps(el);
+      const groupId = el.ns === NS.p ? attr(cNvPr, 'id') : undefined;
       return {
         kind: 'group',
         nodeId: el.id,
         partName,
         layer,
         name: attr(cNvPr, 'name') ?? '',
+        ...(groupId !== undefined ? { drawingId: groupId } : {}),
         xfrm,
         hidden: boolAttr(cNvPr, 'hidden') ?? false,
         childOffset: { x: intAttr(chOff, 'x') ?? xfrm.x, y: intAttr(chOff, 'y') ?? xfrm.y },

@@ -224,8 +224,8 @@ interface ResolvedBase {
   readonly hidden: boolean;
   readonly placeholder?: { readonly type: string; readonly idx?: string };
   /**
-   * The drawing id (`p:cNvPr/@id`) of a PresentationML shape, picture, connector, or frame:
-   * the id that connector ends (`a:stCxn`, `a:endCxn`) name.
+   * The drawing id (`p:cNvPr/@id`) of a PresentationML shape, picture, connector, frame, or
+   * group: the id that connector ends (`a:stCxn`, `a:endCxn`) name, a group's aside.
    */
   readonly drawingId?: string;
 }
