@@ -87,6 +87,10 @@ type Pages = Effect.Success<typeof makePages>;
 /** The kinds of thing a picture of a slide draws as a placeholder. */
 const PLACEHELD = new Set(["chart", "diagram", "ole", "media"]);
 
+/** The most slides an import lists: every agent asks for them next, and an answer is at most
+ * 64 KiB. */
+const OUTLINED_MOST = 100;
+
 /** Who called: the agent by the name Matter gives it. */
 export const callerName = Effect.map(caller, ({ name }) => name);
 
@@ -206,10 +210,21 @@ export const makeTools = (open: Open, pages: Pages) => {
     const { serial } = yield* SlidesLibrary;
     const live = yield* serial(liveOf(open, deck));
     yield* attachDeck(deck.id);
+    const count = presentationInfo(live.store.package).slides.length;
+    // Deleted meanwhile, it has no outline; the import still happened.
+    const whole =
+      count <= OUTLINED_MOST
+        ? yield* outline({ deck: deck.id }).pipe(
+            Effect.catchTag("DECK_NOT_FOUND", () => Effect.succeed(undefined)),
+          )
+        : undefined;
     return {
       deck: deck.id,
-      slides: presentationInfo(live.store.package).slides.length,
-      next: "matter_slides_outline reads its slides.",
+      slides: count,
+      ...(whole
+        ? { outline: { size: whole.size, layouts: whole.layouts, slides: whole.slides } }
+        : {}),
+      next: whole?.next ?? "The deck is long: matter_slides_outline lists its slides.",
     };
   });
 
