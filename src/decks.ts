@@ -157,7 +157,10 @@ export const find = Effect.fn(function* (ref: string) {
   if (byId) return byId;
   const named = decks.filter((deck) => deck.name.toLowerCase() === ref.trim().toLowerCase());
   if (named.length === 1 && named[0]) return named[0];
-  return yield* new DeckNotFound({ deck: ref });
+  return yield* new DeckNotFound({
+    deck: ref,
+    ...(named.length ? { sharing: named.map(({ id }) => id) } : {}),
+  });
 });
 
 const READ_CHUNK = 64 * 1024;

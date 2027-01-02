@@ -371,7 +371,7 @@ export function setVerticalAlign(
 
 const LINE_PRESETS =
   /^(line|lineInv|straightConnector1|bentConnector[2-5]|curvedConnector[2-5]|arc)$/;
-const END_TYPES: readonly LineEndType[] = [
+export const END_TYPES: readonly LineEndType[] = [
   'none',
   'triangle',
   'arrow',

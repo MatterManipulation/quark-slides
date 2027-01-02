@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Bringing a .pptx in tells an agent its slides and layouts at once, which every agent asked for next.
+- An export that fails no longer adds a version to the deck, and exporting a .pptx to a folder's path says to give a file instead of offering to replace the folder.
+- When an agent's edit is refused, it says what to give: the values a field takes, the file that isn't a picture, the cell a table's text needs. A bullet type that doesn't exist is refused instead of changing nothing, a name several decks share answers their ids, and a version that isn't there says where they're listed.
 
 ## 0.2.0
 
