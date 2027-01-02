@@ -2,6 +2,7 @@
 // owner for the edit's check (`steps.ts`) and for `skills/slides/operations.md`, which a test
 // writes from this table. Each entry's fields are typed against the engine's own operation, so a
 // field the engine adds, renames or drops fails the type check here.
+import { END_TYPES } from "../engine/core/src/automation/commands/style-commands.ts";
 import type {
   AutomationBackgroundWrite,
   AutomationBox,
@@ -23,7 +24,11 @@ import type {
   AutomationTextSpan,
   AutomationTransitionWrite,
 } from "../engine/core/src/automation/operations.ts";
+import { COMPOUNDS, DASHES } from "../engine/core/src/automation/plan-shapes.ts";
+import { RULE_MODES } from "../engine/core/src/automation/plan-table-format.ts";
+import { ALIGNMENTS, ANCHORS, AUTOSIZES } from "../engine/core/src/automation/plan-text.ts";
 import type { FindOptions } from "../engine/core/src/contracts/find.ts";
+import { presetNames } from "../engine/core/src/layout/index.ts";
 
 /** What a field holds. `ref` is a thing or slide an earlier step answered (`{ref: name}`);
  * `path` is a file Slides reads and hands the engine as its bytes. */
@@ -43,6 +48,8 @@ export interface Field {
   readonly required?: true;
   /** It may be null too. */
   readonly nullable?: true;
+  /** The only values a string takes: the engine's own list where it has one. */
+  readonly values?: readonly string[];
   /** An object's own fields. */
   readonly fields?: Fields;
   /** An object told apart by its `kind`: each kind's fields. */
@@ -99,6 +106,13 @@ const opt = (type: FieldType, doc: string, more: Partial<Field> = {}): Field => 
   ...more,
 });
 
+/** A string that takes only `values`; its doc is `doc`, else names them, or the first `shown`. */
+const oneOf = (values: Iterable<string>, { doc = "", shown = Number.POSITIVE_INFINITY } = {}) => {
+  const all = [...values];
+  const named = `${all.slice(0, shown).join(", ")}${all.length > shown ? ", …" : "."}`;
+  return opt("string", doc || named, { values: all });
+};
+
 const SLIDE = req("ref", "");
 const SHAPE = req("ref", "");
 const OR_NULL = opt("boolean", "True answers null where nothing is found, instead of refusing.");
@@ -145,7 +159,9 @@ const CELL_RANGE = opt(
 const shapeKinds: KindsOf<AutomationNewShape, "picture"> = {
   textBox: { text: req("string", "Its text; each line a paragraph.") },
   geometric: {
-    geometry: req("string", "A preset shape: rect, roundRect, ellipse, triangle, line, …"),
+    geometry: req("string", "A preset shape: rect, roundRect, ellipse, triangle, line, …", {
+      values: ["line", ...presetNames()],
+    }),
   },
   line: { connector: req("string", "straight, elbow or curve.") },
   picture: {
@@ -188,9 +204,9 @@ const font: FieldsOf<AutomationFontWrite> = {
 };
 
 const paragraph: FieldsOf<AutomationParagraphWrite> = {
-  alignment: opt("string", "l, ctr, r or just."),
+  alignment: oneOf(ALIGNMENTS, { shown: 4 }),
   bulletVisible: opt("boolean", ""),
-  bulletType: opt("string", "none, char or autonum."),
+  bulletType: oneOf(["none", "char", "autonum"]),
   bulletStyle: opt("string", "The character, or an autonum scheme such as arabicPeriod."),
   indentLevel: opt("number", "1 to 9."),
   lineSpacing: opt(
@@ -207,15 +223,14 @@ const paragraph: FieldsOf<AutomationParagraphWrite> = {
 };
 
 const textFrame: FieldsOf<AutomationTextFrameWrite> = {
-  autoSize: opt(
-    "string",
-    "none (the box keeps its size), shape (grows to its text) or normal (text shrinks).",
-  ),
+  autoSize: oneOf(Object.keys(AUTOSIZES), {
+    doc: "none (the box keeps its size), shape (grows to its text) or normal (text shrinks).",
+  }),
   leftMargin: opt("number", "Points; 7.2 by default."),
   rightMargin: opt("number", "Points; 7.2 by default."),
   topMargin: opt("number", "Points; 3.6 by default."),
   bottomMargin: opt("number", "Points; 3.6 by default."),
-  verticalAlignment: opt("string", "t, ctr or b."),
+  verticalAlignment: oneOf(Object.keys(ANCHORS), { shown: 3 }),
   wordWrap: opt("boolean", ""),
 };
 
@@ -235,11 +250,11 @@ const line: FieldsOf<AutomationLineWrite> = {
   visible: opt("boolean", "False removes the outline."),
   color: opt("string", COLOR),
   weight: opt("number", "Points."),
-  dashStyle: opt("string", "solid, dash, dot, lgDash, …"),
-  style: opt("string", "sng, dbl, …"),
+  dashStyle: oneOf(DASHES, { shown: 4 }),
+  style: oneOf(COMPOUNDS, { shown: 2 }),
   transparency: opt("number", "0 to 1."),
-  head: opt("string", "Start-of-line end: none, triangle, arrow, stealth, oval or diamond."),
-  tail: opt("string", "End-of-line end; as head."),
+  head: oneOf(END_TYPES, { doc: `At its start: ${END_TYPES.join(", ")}.` }),
+  tail: oneOf(END_TYPES, { doc: "At its end; as head." }),
 };
 
 const backgroundKinds: KindsOf<AutomationBackgroundWrite, "picture"> = {
@@ -283,7 +298,7 @@ const tableLook: FieldsOf<AutomationTableLookWrite> = {
     nullable: true,
   }),
   bandedColor: opt("string", `Alternating body rows text colour (${COLOR}).`),
-  rules: opt("string", "none, horizontal or all."),
+  rules: oneOf(RULE_MODES),
   ruleColor: opt("string", `${COLOR}; #CCCCCC when absent.`),
   ruleWidth: opt("number", "Points; 0.75 when absent."),
 };

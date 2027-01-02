@@ -13,8 +13,9 @@ import {
 } from "@matter/sdk/backend";
 import * as Effect from "effect/Effect";
 import type { Json } from "effect/Schema";
+import { imageType } from "../engine/core/src/automation/commands/fill-commands.ts";
 import { MAX_IMAGE_BYTES } from "../engine/core/src/automation/commands/shape-commands.ts";
-import { presentationInfo } from "../engine/core/src/store/index.ts";
+import { imageSize, presentationInfo } from "../engine/core/src/store/index.ts";
 import { views } from "../ui/views.js";
 import { caller } from "./callers.js";
 import { addComment, commentOf, reply, setStatus } from "./comments.js";
@@ -78,6 +79,7 @@ import {
   exactSpacings,
   fieldList,
   filesOf,
+  type StepRefused,
   spacingSizes,
   toEngine,
 } from "./steps.js";
@@ -149,6 +151,13 @@ export const withPictures = Effect.fn(function* (operations: readonly Record<str
   }
   return out;
 });
+
+/** The refusal of a step before any runs. */
+const notRun = ({ step, op, ...why }: StepRefused) => {
+  const operation = operationOf(op);
+  const known = operation ? { op, takes: fieldList(operation) } : {};
+  return new EditRefused({ operation: step, refusal: "not run", ...why, ...known });
+};
 
 export const makeTools = (open: Open, pages: Pages) => {
   const decks = Effect.fn(function* () {
@@ -345,21 +354,16 @@ export const makeTools = (open: Open, pages: Pages) => {
     const { serial } = yield* SlidesLibrary;
     const deck = yield* find(input.deck);
     const checked = checkSteps(input.operations);
-    if (!checked.ok) {
-      const { step, op, ref, reason } = checked.refused;
-      const operation = operationOf(op);
-      return yield* new EditRefused({
-        operation: step,
-        refusal: "not run",
-        reason,
-        ...(operation ? { op, takes: fieldList(operation) } : {}),
-        ...(ref !== undefined ? { ref } : {}),
-      });
-    }
+    if (!checked.ok) return yield* notRun(checked.refused);
     const bytes = new Map<string, string>();
-    for (const path of checked.files) {
+    for (const [path, step] of checked.files) {
       // Protects backend memory before encoding, matching the engine's own image cap.
       const file = yield* readRegularFile(path, MAX_IMAGE_BYTES);
+      if (!imageType(file) || !imageSize(file))
+        return yield* notRun({
+          ...step,
+          reason: `${path} isn't a PNG, JPEG or GIF Slides can read`,
+        });
       bytes.set(
         path,
         Buffer.from(file.buffer, file.byteOffset, file.byteLength).toString("base64"),
