@@ -3,10 +3,17 @@ import { CodedError } from "@matter/sdk";
 import * as Schema from "effect/Schema";
 
 export class DeckNotFound extends CodedError<DeckNotFound>()("DECK_NOT_FOUND", {
-  fields: { deck: Schema.String },
-  message: "That deck isn't in Slides.",
-  agentGuidance: ({ deck }) =>
-    `No deck is "${deck}". matter_slides_decks lists each deck's id and name.`,
+  fields: {
+    deck: Schema.String,
+    /** The ids of the decks that share the name given, when several do. */
+    sharing: Schema.optionalKey(Schema.Array(Schema.String)),
+  },
+  message: ({ sharing }) =>
+    sharing ? "Several decks have that name." : "That deck isn't in Slides.",
+  agentGuidance: ({ deck, sharing }) =>
+    sharing
+      ? `${sharing.length} decks are named "${deck}": ${sharing.join(", ")}. Give the id of the one you mean; matter_slides_decks tells them apart.`
+      : `No deck is "${deck}". matter_slides_decks lists each deck's id and name.`,
 }) {}
 
 export class SlideNotFound extends CodedError<SlideNotFound>()("SLIDE_NOT_FOUND", {
@@ -180,4 +187,5 @@ export class AgentChanged extends CodedError<AgentChanged>()("AGENT_CHANGED", {
 export class VersionNotFound extends CodedError<VersionNotFound>()("VERSION_NOT_FOUND", {
   fields: { deck: Schema.String, version: Schema.Int },
   message: ({ version }) => `There is no version ${version} of that deck.`,
+  agentGuidance: "matter_slides_versions lists the versions the deck keeps.",
 }) {}
