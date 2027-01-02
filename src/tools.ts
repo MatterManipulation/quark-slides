@@ -1,7 +1,7 @@
 // What agents call: each tool over the decks, and the one line a person approves each by.
 
 import { basename, dirname } from "node:path";
-import { type GluonRef, gluonKey } from "@matter/sdk";
+import { type GluonRef, gluonKey, QUARK_LIMITS } from "@matter/sdk";
 import {
   Call,
   callLine,
@@ -13,8 +13,9 @@ import {
 } from "@matter/sdk/backend";
 import * as Effect from "effect/Effect";
 import type { Json } from "effect/Schema";
+import { imageType } from "../engine/core/src/automation/commands/fill-commands.ts";
 import { MAX_IMAGE_BYTES } from "../engine/core/src/automation/commands/shape-commands.ts";
-import { presentationInfo } from "../engine/core/src/store/index.ts";
+import { imageSize, presentationInfo } from "../engine/core/src/store/index.ts";
 import { views } from "../ui/views.js";
 import { caller } from "./callers.js";
 import { addComment, commentOf, reply, setStatus } from "./comments.js";
@@ -25,10 +26,8 @@ import {
   deleteDeck,
   duplicateDeck,
   find,
-  keepPictures,
   keepVersion,
   liveOf,
-  mediaFolder,
   nameOfFile,
   type Open,
   readDeckFile,
@@ -47,13 +46,13 @@ import {
   SlideChanged,
   SlideNotFound,
   SlidesUnread,
+  ThingNotFound,
 } from "./errors.js";
 import { exportPictures, exportTo } from "./export.js";
 import { HELD_DECK } from "./gluon.js";
 import { clearHandoff, handOverNext, notifyHandoffDone, pickUp, takeBack } from "./handoff.js";
 import { SlidesLibrary } from "./library.js";
 import type { makePages } from "./look.js";
-import { slideSvg } from "./look.js";
 import { attachedGluonsOut, type DeckRecord, type GluonPointer, whom } from "./model.js";
 import { operationOf } from "./operations.js";
 import {
@@ -61,7 +60,7 @@ import {
   facesOf,
   fingerprintOf,
   fingerprintsOf,
-  kindsOf,
+  flatten,
   layoutsOf,
   notesOf,
   sizeOf,
@@ -70,7 +69,8 @@ import {
   slidesOf,
   thingsOf,
 } from "./reads.js";
-import { Tools } from "./service.js";
+import { type Thing, Tools } from "./service.js";
+import { drawSlides } from "./sheet.js";
 import {
   answerOf,
   checkSteps,
@@ -78,17 +78,37 @@ import {
   exactSpacings,
   fieldList,
   filesOf,
+  type StepRefused,
   spacingSizes,
   toEngine,
 } from "./steps.js";
 
 type Pages = Effect.Success<typeof makePages>;
 
-/** The kinds of thing a picture of a slide draws as a placeholder. */
-const PLACEHELD = new Set(["chart", "diagram", "ole", "media"]);
+/** The most bytes of outline an import answers: a tool with a card sends its answer twice, in at
+ * most 64 KiB, and a card's data is at most 32 KiB. Hundreds of slides fit. */
+const OUTLINE_MOST = 24 * 1024;
+const bytesOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
 /** Who called: the agent by the name Matter gives it. */
 export const callerName = Effect.map(caller, ({ name }) => name);
+
+/** The most bytes a read answers: Matter's limit, less what it wraps an answer in. */
+const READ_MOST = QUARK_LIMITS.agentResultBytes - 1024;
+
+/** A read as Matter takes it from an agent's call: past its limit, without what groups hold. */
+const fitting = <A extends { readonly things: readonly Thing[]; readonly next: string }>(
+  answer: A,
+) =>
+  !answer.things.some(({ things }) => things) || bytesOf(answer) <= READ_MOST
+    ? answer
+    : {
+        ...answer,
+        things: answer.things.map(({ things, ...thing }) =>
+          things ? { ...thing, holds: things.length } : thing,
+        ),
+        next: `Too much for one answer, so what groups hold is left out: read each with \`group\`, its id. ${answer.next}`,
+      };
 
 /** Attaches the deck's gluon to an agent's tool call so Matter shows it under the reply. */
 const attachDeck = (id: string) => Call.attach({ gluon: { kind: HELD_DECK, id } });
@@ -150,6 +170,13 @@ export const withPictures = Effect.fn(function* (operations: readonly Record<str
   return out;
 });
 
+/** The refusal of a step before any runs. */
+const notRun = ({ step, op, ...why }: StepRefused) => {
+  const operation = operationOf(op);
+  const known = operation ? { op, takes: fieldList(operation) } : {};
+  return new EditRefused({ operation: step, refusal: "not run", ...why, ...known });
+};
+
 export const makeTools = (open: Open, pages: Pages) => {
   const decks = Effect.fn(function* () {
     const { store } = yield* SlidesLibrary;
@@ -206,10 +233,18 @@ export const makeTools = (open: Open, pages: Pages) => {
     const { serial } = yield* SlidesLibrary;
     const live = yield* serial(liveOf(open, deck));
     yield* attachDeck(deck.id);
+    // Deleted meanwhile, it has no outline; the import still happened.
+    const whole = yield* outline({ deck: deck.id }).pipe(
+      Effect.catchTag("DECK_NOT_FOUND", () => Effect.succeed(undefined)),
+    );
+    const listed = whole && bytesOf(whole) <= OUTLINE_MOST ? whole : undefined;
     return {
       deck: deck.id,
       slides: presentationInfo(live.store.package).slides.length,
-      next: "matter_slides_outline reads its slides.",
+      ...(listed
+        ? { outline: { size: listed.size, layouts: listed.layouts, slides: listed.slides } }
+        : {}),
+      next: listed?.next ?? "matter_slides_outline reads its slides.",
     };
   });
 
@@ -251,11 +286,13 @@ export const makeTools = (open: Open, pages: Pages) => {
     slide,
     full,
     lines,
+    group,
   }: {
     deck: string;
     slide: string;
     full?: boolean;
     lines?: boolean;
+    group?: string;
   }) {
     const { serial } = yield* SlidesLibrary;
     const deck = yield* find(ref);
@@ -269,71 +306,40 @@ export const makeTools = (open: Open, pages: Pages) => {
           layout?.kind === "handle"
             ? ask(live.host, [{ op: "readLayout", layout: layout.handle }])[0]
             : undefined;
-        const things = thingsOf(live.host, found.handle, {
+        const all = thingsOf(live.host, found.handle, {
           measures: true,
           ...(full ? { full } : {}),
           ...(lines ? { lines } : {}),
         });
+        const one = group === undefined ? undefined : flatten(all).find(({ id }) => id === group);
+        if (group !== undefined && !one) return yield* new ThingNotFound({ thing: group });
+        const things = one ? (one.things ?? [one]) : all;
         const notes = notesOf(live.host, found.handle);
-        return {
+        return fitting({
           fingerprint: fingerprintOf(live.store.package, found.id) ?? "",
           number: found.number,
           layout: layoutName?.kind === "layout" ? layoutName.layout.name : "",
           things,
           ...(notes ? { notes } : {}),
-          next: things.some((thing) => thing.overflows)
+          next: flatten(things).some((thing) => thing.overflows)
             ? "Text overflows its box, or will in PowerPoint: shorten it or give the box more room, then look."
             : "Change it with matter_slides_edit, giving this fingerprint in read.",
-        };
+        });
       }),
     );
   });
 
-  /** What look says of text that overflows its box, here or as PowerPoint may wrap it. */
-  const overflowNote = (things: readonly { id: string; overflows: string }[]) =>
-    things.length === 0
-      ? ""
-      : ` Text overflows ${things.map(({ id, overflows }) => `thing ${id} (${overflows})`).join(", ")}, or will in PowerPoint, which may set it a little wider than this picture: shorten it or give the box more room.`;
-
-  const look = Effect.fn(function* ({ deck: ref, slide }: { deck: string; slide: string }) {
-    const { serial, measurer, folder } = yield* SlidesLibrary;
-    const deck = yield* find(ref);
-    const painted = yield* serial(
-      Effect.gen(function* () {
-        const live = yield* liveOf(open, deck);
-        const found = slideById(live.host, slide);
-        if (!found) return yield* new SlideNotFound({ slide });
-        const svg = slideSvg(
-          live.store.package,
-          found.number - 1,
-          yield* measurer,
-          mediaFolder(folder(deck.id)),
-        );
-        if (!svg) return yield* new SlideNotFound({ slide });
-        yield* keepPictures(svg.files);
-        return {
-          ...svg,
-          number: found.number,
-          fingerprint: fingerprintOf(live.store.package, found.id) ?? "",
-          placeheld: kindsOf(live.host, found.handle).some((kind) => PLACEHELD.has(kind)),
-          overflowing: thingsOf(live.host, found.handle, { measures: true }).flatMap(
-            ({ id, overflows }) => (overflows ? [{ id, overflows }] : []),
-          ),
-        };
-      }),
-    );
-    const { svg, fonts, pictures, width, height } = painted;
-    const png = yield* pages.draw({ svg, fonts, pictures, width, height });
-    yield* Call.attach({ image: png, mimeType: "image/png" });
-    const placeholders = painted.placeheld
-      ? " Charts, diagrams and media show as placeholders here; PowerPoint draws them."
-      : "";
+  const look = Effect.fn(function* (input: { deck: string; slides: readonly string[] }) {
+    const { serial } = yield* SlidesLibrary;
+    const deck = yield* find(input.deck);
+    const pkg = yield* serial(Effect.map(liveOf(open, deck), (live) => live.store.package));
+    const { part, slides, notes } = yield* drawSlides(pages, pkg, input.slides);
+    yield* Call.attach(part);
+    const numbers = slides.map(({ number }) => number).join(", ");
     return {
       deck: deck.id,
-      slide,
-      number: painted.number,
-      fingerprint: painted.fingerprint,
-      summary: `Slide ${painted.number} of ${deck.name}.${placeholders}${overflowNote(painted.overflowing)}`,
+      slides,
+      summary: `Slide${slides.length > 1 ? "s" : ""} ${numbers} of ${deck.name}.${notes}`,
     };
   });
 
@@ -345,21 +351,16 @@ export const makeTools = (open: Open, pages: Pages) => {
     const { serial } = yield* SlidesLibrary;
     const deck = yield* find(input.deck);
     const checked = checkSteps(input.operations);
-    if (!checked.ok) {
-      const { step, op, ref, reason } = checked.refused;
-      const operation = operationOf(op);
-      return yield* new EditRefused({
-        operation: step,
-        refusal: "not run",
-        reason,
-        ...(operation ? { op, takes: fieldList(operation) } : {}),
-        ...(ref !== undefined ? { ref } : {}),
-      });
-    }
+    if (!checked.ok) return yield* notRun(checked.refused);
     const bytes = new Map<string, string>();
-    for (const path of checked.files) {
+    for (const [path, step] of checked.files) {
       // Protects backend memory before encoding, matching the engine's own image cap.
       const file = yield* readRegularFile(path, MAX_IMAGE_BYTES);
+      if (!imageType(file) || !imageSize(file))
+        return yield* notRun({
+          ...step,
+          reason: `${path} isn't a PNG, JPEG or GIF Slides can read`,
+        });
       bytes.set(
         path,
         Buffer.from(file.buffer, file.byteOffset, file.byteLength).toString("base64"),
@@ -423,7 +424,7 @@ export const makeTools = (open: Open, pages: Pages) => {
           flagged ??= changed.flatMap((id) => {
             const slide = slideById(live.host, id);
             const things = slide
-              ? thingsOf(live.host, slide.handle, { measures: true }).flatMap((thing) =>
+              ? flatten(thingsOf(live.host, slide.handle, { measures: true })).flatMap((thing) =>
                   thing.overflows ? [thing.id] : [],
                 )
               : [];

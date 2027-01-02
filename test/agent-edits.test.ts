@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { unzipSync } from "fflate";
 import { PNG } from "pngjs";
-import { EditRefused } from "../src/errors.js";
+import { DeckNotFound, EditRefused } from "../src/errors.js";
 import { Pages, Tools } from "../src/service.js";
 import { fixture, layoutId, type Running, readAll, scratch, slides } from "./support.js";
 
@@ -210,6 +210,112 @@ it.effect(
       expect(read.next).not.toContain("overflows");
       const full = yield* quark.agent.call(Tools.read, { deck, slide, full: true });
       expect(Object.keys(full.things[0] ?? {})).toContain("name");
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "a value an operation doesn't take is refused with what to give, and every one the engine takes runs",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* slides();
+      const { deck, slide } = yield* blankSlide(quark, "Values");
+      const shape = { ref: "t" };
+      const add = (kind: Record<string, string | number>) => ({
+        op: "addShape",
+        container: { ref: "s" },
+        shape: kind,
+        ref: "t",
+      });
+      const found = { op: "getSlide", key: { id: slide }, ref: "s" };
+      const text = [found, add({ kind: "textBox", text: "x" })];
+      const line = [found, add({ kind: "line", connector: "straight" })];
+      const table = [found, add({ kind: "table", rows: 1, columns: 1 })];
+      const why = (steps: Record<string, unknown>[]) =>
+        Effect.map(refusal(quark, deck, steps), ({ reason }) => reason);
+      const paragraph = (given: Record<string, unknown>) => [
+        ...text,
+        { op: "setParagraph", shape, paragraph: given },
+      ];
+      const frame = (props: Record<string, unknown>) => [
+        ...text,
+        { op: "setTextFrame", shape, props },
+      ];
+      const outline = (given: Record<string, unknown>) => [
+        ...line,
+        { op: "setLine", shape, line: given },
+      ];
+      expect(yield* why(paragraph({ bulletType: "bullet" }))).toBe(
+        'paragraph.bulletType can\'t be "bullet". It is one of none, char, autonum',
+      );
+      expect(yield* why(paragraph({ alignment: "center" }))).toContain("one of l, ctr, r, just");
+      expect(yield* why(frame({ verticalAlignment: "middle" }))).toContain("one of t, ctr, b");
+      expect(yield* why(frame({ autoSize: "fit" }))).toContain("one of none, normal, shape");
+      expect(yield* why(outline({ dashStyle: "dashed" }))).toContain("one of solid, dot, dash");
+      for (const end of ["head", "tail"])
+        expect(yield* why(outline({ [end]: "circle" }))).toContain("stealth, oval, diamond");
+      expect(
+        yield* why([...table, { op: "styleTable", shape, style: { rules: "grid" } }]),
+      ).toContain("one of none, horizontal, all");
+      // Too many to list: a few common ones.
+      const geometry = yield* why([
+        found,
+        add({ kind: "geometric", geometry: "roundedRectangle" }),
+      ]);
+      expect(geometry).toBe(
+        'shape.geometry can\'t be "roundedRectangle". It is a preset shape: rect, roundRect, ellipse, triangle, line, …',
+      );
+      expect(yield* why([...table, { op: "setText", shape, text: "x" }])).toContain("give cell");
+      const folder = yield* scratch;
+      const notes = join(folder, "notes.png");
+      yield* Effect.promise(() => writeFile(notes, "not a picture"));
+      const pictured = yield* refusal(quark, deck, [found, add({ kind: "picture", path: notes })]);
+      expect(pictured).toMatchObject({ operation: 1, op: "addShape", ref: "t" });
+      expect(pictured.reason).toContain(notes);
+
+      // The rarer values the docs leave out still run.
+      const ran = yield* quark.agent.call(Tools.edit, {
+        deck,
+        read: yield* readAll(quark, deck),
+        operations: [
+          ...text,
+          ...["justLow", "dist", "thaiDist", "ctr"].map((alignment) => ({
+            op: "setParagraph",
+            shape,
+            paragraph: { alignment, bulletType: "char" },
+          })),
+          { op: "setTextFrame", shape, props: { verticalAlignment: "ctrCentered" } },
+          { op: "setLine", shape, line: { dashStyle: "sysDashDotDot", style: "tri" } },
+          { op: "readParagraph", shape, ref: "p" },
+        ],
+      });
+      expect(ran.results?.p).toMatchObject({ alignment: "ctr", bulletType: "char" });
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "a name several decks have answers their ids, and a version that isn't there where to find them",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* slides();
+      const one = yield* quark.agent.call(Tools.create, { name: "Twin" });
+      const two = yield* quark.agent.call(Tools.create, { name: "twin" });
+      const twins = yield* Effect.flip(quark.agent.call(Tools.outline, { deck: "twin" }));
+      if (!(twins instanceof DeckNotFound)) throw new Error(`Refused ${twins._tag}`);
+      expect(twins.message).toBe("Several decks have that name.");
+      expect([...(twins.sharing ?? [])].sort()).toEqual([one.deck, two.deck].sort());
+      expect(twins.agentGuidance).toContain(one.deck);
+      expect(twins.agentGuidance).toContain(two.deck);
+      const none = yield* Effect.flip(quark.agent.call(Tools.outline, { deck: "triplet" }));
+      expect(none).toMatchObject({ message: "That deck isn't in Slides." });
+      const gone = yield* Effect.flip(
+        quark.agent.call(Tools.restore, { deck: one.deck, version: 9 }),
+      );
+      expect(gone).toMatchObject({
+        code: "VERSION_NOT_FOUND",
+        agentGuidance: expect.stringContaining("matter_slides_versions"),
+      });
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );
@@ -438,7 +544,7 @@ it.effect(
       const listed = new Map((yield* quark.tools).map((tool) => [tool.name, tool]));
       expect(Object.keys(listed.get("matter_slides_look")?.inputSchema.properties ?? {})).toEqual([
         "deck",
-        "slide",
+        "slides",
       ]);
       /** The page draws each picture asked of it, until `count` were. */
       const drawEach = (count: number) =>
@@ -618,7 +724,9 @@ it.effect(
         "width: a line within 1 pt of the edge",
       );
       expect(read.next).toContain("or will in PowerPoint");
-      const looking = yield* Effect.forkChild(quark.agent.call(Tools.look, { deck, slide }));
+      const looking = yield* Effect.forkChild(
+        quark.agent.call(Tools.look, { deck, slides: [slide] }),
+      );
       const { pictures } = yield* quark.until(Pages.asks, ({ pictures }) => pictures.length > 0);
       yield* quark.call(Pages.drew, { ask: pictures[0]?.id ?? "", png: PIXEL });
       expect((yield* Fiber.join(looking)).summary).toContain(

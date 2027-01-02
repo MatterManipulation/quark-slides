@@ -14,6 +14,8 @@ import {
   LookInput,
   LookResult,
   next,
+  outlinedSlide,
+  outlineFields,
   slideRef,
 } from "./card-schemas.js";
 import {
@@ -245,7 +247,7 @@ export const Decks = defineService("decks", {
       replace: Schema.optionalKey(Schema.Boolean),
     },
     output: Schema.Struct({ path: Schema.String, version: VersionNumber }),
-    errors: [DeckNotFound, PathNotAbsolute, PathOnNetwork, FileExists, FileUnwritable],
+    errors: [DeckNotFound, PathNotAbsolute, PathOnNetwork, ExportUnfit, FileExists, FileUnwritable],
     timeout: DECK_WORK,
   },
   /** Path of the deck's `.pptx` (or kept version) in `dataDir` for `client.openPath`/`fileUrl`. */
@@ -265,6 +267,8 @@ export const PictureAsk = Schema.Struct({
   pictures: Schema.Array(SvgPicture),
   width: Schema.Int,
   height: Schema.Int,
+  /** The most bytes it may be as a PNG: a larger one is drawn as a JPEG. Without it, always a PNG. */
+  pngMost: Schema.optionalKey(Schema.Int),
 });
 export type PictureAsk = typeof PictureAsk.Type;
 
@@ -272,7 +276,7 @@ export type PictureAsk = typeof PictureAsk.Type;
  * `asks` until the page's Controller answers it. */
 export const Pages = defineService("pages", {
   asks: Schema.Struct({ pictures: Schema.Array(PictureAsk) }),
-  /** The picture, a base64 PNG. */
+  /** The picture, a base64 PNG, or JPEG where `pngMost` lets it. */
   drew: { input: { ask: Schema.String, png: Schema.String } },
   failed: { input: { ask: Schema.String, message: Schema.String } },
 });
@@ -285,7 +289,7 @@ const deckSummary = Schema.Struct({
   latestVersion: VersionNumber,
   openComments: Schema.Int,
 });
-const thing = Schema.Struct({
+const plainThing = Schema.Struct({
   id: Schema.String,
   type: Schema.String,
   box: Schema.Array(Schema.Finite).annotate({
@@ -330,6 +334,27 @@ const thing = Schema.Struct({
   rotation: Schema.optionalKey(Schema.Finite),
   hidden: Schema.optionalKey(Schema.Literal(true)),
   alt: Schema.optionalKey(Schema.String),
+  missing: Schema.optionalKey(
+    Schema.Literal(true).annotate({
+      description: "True when the picture's file isn't in the deck.",
+    }),
+  ),
+});
+type PlainThing = typeof plainThing.Type;
+export interface Thing extends PlainThing {
+  readonly things?: readonly Thing[];
+  readonly holds?: number;
+}
+const thing: Schema.Codec<Thing> = Schema.Struct({
+  ...plainThing.fields,
+  things: Schema.optionalKey(
+    Schema.Array(Schema.suspend((): Schema.Codec<Thing> => thing)).annotate({
+      description: "What a group holds, boxes on the slide too.",
+    }),
+  ),
+  holds: Schema.optionalKey(
+    Schema.Int.annotate({ description: "How many things a group holds, when they're left out." }),
+  ),
 });
 const full = Schema.optionalKey(Schema.Boolean);
 const commentOut = Schema.Struct({
@@ -397,7 +422,7 @@ export const Tools = defineService("tools", {
       describes: true,
       card: views["deck-imported"],
       description:
-        "Brings a .pptx or .potx in as a deck to update; the file itself is never written. Then matter_slides_outline it.",
+        "Brings a .pptx or .potx in as a deck to update; the file itself is never written. Answers its outline, as matter_slides_outline would.",
     },
   },
   outline: {
@@ -409,15 +434,10 @@ export const Tools = defineService("tools", {
       }),
     },
     output: Schema.Struct({
-      size: Schema.Struct({ width: Schema.Finite, height: Schema.Finite }),
-      layouts: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+      ...outlineFields,
       slides: Schema.Array(
         Schema.Struct({
-          id: Schema.String,
-          fingerprint: Schema.String,
-          title: Schema.String,
-          hidden: Schema.optionalKey(Schema.Literal(true)),
-          openComments: Schema.optionalKey(Schema.Int),
+          ...outlinedSlide,
           number: Schema.optionalKey(Schema.Int),
           layout: Schema.optionalKey(Schema.String),
           things: Schema.optionalKey(Schema.Int),
@@ -457,6 +477,9 @@ export const Tools = defineService("tools", {
       lines: Schema.optionalKey(Schema.Boolean).annotate({
         description: "True adds each text box's lines, as Slides breaks them.",
       }),
+      group: Schema.optionalKey(Schema.String).annotate({
+        description: "A group's id: reads only what it holds.",
+      }),
     },
     output: Schema.Struct({
       fingerprint: Schema.String,
@@ -466,7 +489,7 @@ export const Tools = defineService("tools", {
       notes: Schema.optionalKey(Schema.String),
       next,
     }),
-    errors: [DeckNotFound, SlideNotFound],
+    errors: [DeckNotFound, SlideNotFound, ThingNotFound],
     timeout: DECK_WORK,
     tool: {
       title: "Read a slide",
@@ -481,9 +504,9 @@ export const Tools = defineService("tools", {
     errors: [DeckNotFound, SlideNotFound, PageUnanswered, SlideDrawFailed],
     timeout: "1 minute",
     tool: {
-      title: "Look at a slide",
+      title: "Look at slides",
       description:
-        "A picture of a slide as the person sees it, to check layout and overlap. Look after every edit; matter_slides_export keeps pictures as files.",
+        "A picture of one slide, or up to 8 on a sheet, as the person sees them, to check layout and overlap. Look after every edit; matter_slides_export keeps pictures as files.",
       read: true,
     },
   },
