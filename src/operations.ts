@@ -435,10 +435,10 @@ export const OPERATIONS = {
       slide: SLIDE,
       text: opt("string", "The title text; required unless promoting shape."),
       shape: opt("ref", "An existing text shape on the slide to make its title."),
-      box: opt("object", "Optional box for the title.", { fields: box }),
-      font: opt("object", "Optional font for the title.", { fields: font }),
-      paragraph: opt("object", "Optional paragraph format.", { fields: paragraph }),
-      textFrame: opt("object", "Optional text frame settings.", { fields: textFrame }),
+      box: opt("object", "", { fields: box }),
+      font: opt("object", "", { fields: font }),
+      paragraph: opt("object", "", { fields: paragraph }),
+      textFrame: opt("object", "", { fields: textFrame }),
     },
     { op: "setTitle", slide: s, text: "Seven of eight survive", ref: "title" },
   ),
@@ -491,7 +491,7 @@ export const OPERATIONS = {
     "Slides",
     "Shows or hides slide numbers, the footer and the date.",
     {
-      slides: opt("refs", "The slides; every slide when absent."),
+      slides: opt("refs", "A list of `{ref}`; every slide when absent."),
       settings: req("object", "", { fields: headerFooter }),
     },
     { op: "setHeaderFooter", settings: { slideNumberVisible: true, hideOnTitleSlides: true } },
@@ -572,13 +572,13 @@ export const OPERATIONS = {
       box: opt("object", "A table's width splits over its columns", {
         fields: box,
       }),
-      fill: opt("object", "Optional fill.", { kinds: fillKinds }),
-      line: opt("object", "Optional outline.", { fields: line }),
-      textFrame: opt("object", "Optional text frame (applied before text fits).", {
+      fill: opt("object", "", { kinds: fillKinds }),
+      line: opt("object", "", { fields: line }),
+      textFrame: opt("object", "Applied before text fits.", {
         fields: textFrame,
       }),
-      font: opt("object", "Optional font (for a table, applies to every cell).", { fields: font }),
-      paragraph: opt("object", "Optional paragraph format (for a table, every cell).", {
+      font: opt("object", "A table's: every cell.", { fields: font }),
+      paragraph: opt("object", "A table's: every cell.", {
         fields: paragraph,
       }),
     },
@@ -619,7 +619,7 @@ export const OPERATIONS = {
   group: op(
     "Things",
     "Groups things of one slide; answers the group's id.",
-    { shapes: req("refs", "Two or more things.") },
+    { shapes: req("refs", "A list of two or more `{ref}`.") },
     { op: "group", shapes: [t, { ref: "u" }], ref: "g" },
   ),
   ungroup: op(
