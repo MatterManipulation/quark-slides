@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { EditRefused } from "../src/errors.js";
-import { OPERATIONS, type Operation } from "../src/operations.js";
+import { OPERATIONS, type Operation, operationOf } from "../src/operations.js";
 import { operationsDoc } from "../src/operations-doc.js";
 import { Tools } from "../src/service.js";
 import { checkSteps } from "../src/steps.js";
@@ -23,6 +23,44 @@ const PIXEL =
 it("operations.md is written from the operations an edit takes", () => {
   if (process.env.UPDATE_OPERATIONS) writeFileSync(file, operationsDoc());
   expect(readFileSync(file, "utf8")).toBe(operationsDoc());
+});
+
+it("the skill's everyday steps are ones an edit takes, each with the fields it needs", () => {
+  const skill = readFileSync(join(import.meta.dirname, "../skills/slides/SKILL.md"), "utf8");
+  const steps = skill.split("## Steps")[1]?.split("\n## ")[0] ?? "";
+  const example = /^`(\[\{"op".*\])`$/m.exec(steps)?.[1] ?? "";
+  expect(checkSteps(JSON.parse(example))).toMatchObject({ ok: true });
+
+  const lines = steps.split("\n").filter((line) => line.startsWith("- "));
+  const named = lines.flatMap((line) => line.replace(/^- [^:]+: /, "").split(" · "));
+  expect(named.length).toBeGreaterThan(20);
+  for (const step of named) {
+    const [, op = "", rest = ""] = /^`(\w+)` ?(.*)$/.exec(step) ?? [];
+    const operation = operationOf(op);
+    expect(operation, step).toBeDefined();
+    // Its fields alone: what each takes stands in code, braces or brackets, or after `;`.
+    const [bare = ""] = rest.replace(/`[^`]*`|\{[^}]*\}|\([^)]*\)/g, "").split(";");
+    const fields = bare.match(/\w+\*?/g)?.filter((word) => word !== "or") ?? [];
+    const takes = Object.entries(operation?.fields ?? {});
+    expect(takes.map(([name]) => name)).toEqual(
+      expect.arrayContaining(fields.map((name) => name.replace("*", ""))),
+    );
+    expect(fields.filter((name) => name.endsWith("*")).sort(), step).toEqual(
+      takes
+        .filter(([, { required }]) => required)
+        .map(([name]) => `${name}*`)
+        .sort(),
+    );
+  }
+
+  const paragraph = OPERATIONS.setParagraph.fields.paragraph?.fields ?? {};
+  const shapes = { ...OPERATIONS.addShape.fields, paragraph: { fields: paragraph } };
+  for (const [, name = "", held = ""] of steps.matchAll(/(?:^| · )`(\w+)`[^{·]*\{([^}]*)\}/gm)) {
+    const known = (shapes as Record<string, { fields?: object }>)[name]?.fields;
+    if (!known) continue;
+    for (const field of held.replace(/\([^)]*\)/g, "").match(/\w+/g) ?? [])
+      expect(Object.keys(known), `${name}.${field}`).toContain(field);
+  }
 });
 
 /** The names an example points at that steps before it must make. */
