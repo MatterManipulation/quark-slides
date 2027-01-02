@@ -51,7 +51,9 @@ const made = (quark: Running, name: string, steps: Record<string, unknown>[]) =>
 /** What look says of a slide, its picture drawn as one pixel. */
 const summaryOf = (quark: Running, deck: string, slide: string) =>
   Effect.gen(function* () {
-    const looking = yield* Effect.forkChild(quark.agent.call(Tools.look, { deck, slide }));
+    const looking = yield* Effect.forkChild(
+      quark.agent.call(Tools.look, { deck, slides: [slide] }),
+    );
     const { pictures } = yield* quark.until(Pages.asks, ({ pictures }) => pictures.length > 0);
     yield* quark.call(Pages.drew, { ask: pictures[0]?.id ?? "", png: PIXEL });
     return (yield* Fiber.join(looking)).summary;

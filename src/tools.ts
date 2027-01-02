@@ -26,10 +26,8 @@ import {
   deleteDeck,
   duplicateDeck,
   find,
-  keepPictures,
   keepVersion,
   liveOf,
-  mediaFolder,
   nameOfFile,
   type Open,
   readDeckFile,
@@ -55,7 +53,6 @@ import { HELD_DECK } from "./gluon.js";
 import { clearHandoff, handOverNext, notifyHandoffDone, pickUp, takeBack } from "./handoff.js";
 import { SlidesLibrary } from "./library.js";
 import type { makePages } from "./look.js";
-import { slideSvg } from "./look.js";
 import { attachedGluonsOut, type DeckRecord, type GluonPointer, whom } from "./model.js";
 import { operationOf } from "./operations.js";
 import {
@@ -73,6 +70,7 @@ import {
   thingsOf,
 } from "./reads.js";
 import { type Thing, Tools } from "./service.js";
+import { drawSlides } from "./sheet.js";
 import {
   answerOf,
   checkSteps,
@@ -86,9 +84,6 @@ import {
 } from "./steps.js";
 
 type Pages = Effect.Success<typeof makePages>;
-
-/** The kinds of thing a picture of a slide draws as a placeholder. */
-const PLACEHELD = new Set(["chart", "diagram", "ole", "media"]);
 
 /** The most bytes of outline an import answers: a tool with a card sends its answer twice, in at
  * most 64 KiB, and a card's data is at most 32 KiB. Hundreds of slides fit. */
@@ -334,56 +329,17 @@ export const makeTools = (open: Open, pages: Pages) => {
     );
   });
 
-  /** What look says of text that overflows its box, here or as PowerPoint may wrap it. */
-  const overflowNote = (things: readonly { id: string; overflows: string }[]) =>
-    things.length === 0
-      ? ""
-      : ` Text overflows ${things.map(({ id, overflows }) => `thing ${id} (${overflows})`).join(", ")}, or will in PowerPoint, which may set it a little wider than this picture: shorten it or give the box more room.`;
-
-  const look = Effect.fn(function* ({ deck: ref, slide }: { deck: string; slide: string }) {
-    const { serial, measurer, folder } = yield* SlidesLibrary;
-    const deck = yield* find(ref);
-    const painted = yield* serial(
-      Effect.gen(function* () {
-        const live = yield* liveOf(open, deck);
-        const found = slideById(live.host, slide);
-        if (!found) return yield* new SlideNotFound({ slide });
-        const svg = slideSvg(
-          live.store.package,
-          found.number - 1,
-          yield* measurer,
-          mediaFolder(folder(deck.id)),
-        );
-        if (!svg) return yield* new SlideNotFound({ slide });
-        yield* keepPictures(svg.files);
-        const things = flatten(thingsOf(live.host, found.handle, { measures: true }));
-        return {
-          ...svg,
-          number: found.number,
-          fingerprint: fingerprintOf(live.store.package, found.id) ?? "",
-          placeheld: things.some(({ type }) => PLACEHELD.has(type)),
-          missing: things.flatMap(({ id, missing }) => (missing ? [`thing ${id}`] : [])),
-          overflowing: things.flatMap(({ id, overflows }) =>
-            overflows ? [{ id, overflows }] : [],
-          ),
-        };
-      }),
-    );
-    const { svg, fonts, pictures, width, height } = painted;
-    const png = yield* pages.draw({ svg, fonts, pictures, width, height });
-    yield* Call.attach({ image: png, mimeType: "image/png" });
-    const placeholders = painted.placeheld
-      ? " Charts, diagrams and media show as placeholders here; PowerPoint draws them."
-      : "";
-    const missing = painted.missing.length
-      ? ` The picture file is missing for ${painted.missing.join(", ")}: give it one with replacePicture.`
-      : "";
+  const look = Effect.fn(function* (input: { deck: string; slides: readonly string[] }) {
+    const { serial } = yield* SlidesLibrary;
+    const deck = yield* find(input.deck);
+    const pkg = yield* serial(Effect.map(liveOf(open, deck), (live) => live.store.package));
+    const { part, slides, notes } = yield* drawSlides(pages, pkg, input.slides);
+    yield* Call.attach(part);
+    const numbers = slides.map(({ number }) => number).join(", ");
     return {
       deck: deck.id,
-      slide,
-      number: painted.number,
-      fingerprint: painted.fingerprint,
-      summary: `Slide ${painted.number} of ${deck.name}.${placeholders}${missing}${overflowNote(painted.overflowing)}`,
+      slides,
+      summary: `Slide${slides.length > 1 ? "s" : ""} ${numbers} of ${deck.name}.${notes}`,
     };
   });
 

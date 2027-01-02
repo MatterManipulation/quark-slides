@@ -544,7 +544,7 @@ it.effect(
       const listed = new Map((yield* quark.tools).map((tool) => [tool.name, tool]));
       expect(Object.keys(listed.get("matter_slides_look")?.inputSchema.properties ?? {})).toEqual([
         "deck",
-        "slide",
+        "slides",
       ]);
       /** The page draws each picture asked of it, until `count` were. */
       const drawEach = (count: number) =>
@@ -724,7 +724,9 @@ it.effect(
         "width: a line within 1 pt of the edge",
       );
       expect(read.next).toContain("or will in PowerPoint");
-      const looking = yield* Effect.forkChild(quark.agent.call(Tools.look, { deck, slide }));
+      const looking = yield* Effect.forkChild(
+        quark.agent.call(Tools.look, { deck, slides: [slide] }),
+      );
       const { pictures } = yield* quark.until(Pages.asks, ({ pictures }) => pictures.length > 0);
       yield* quark.call(Pages.drew, { ask: pictures[0]?.id ?? "", png: PIXEL });
       expect((yield* Fiber.join(looking)).summary).toContain(

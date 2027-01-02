@@ -267,6 +267,8 @@ export const PictureAsk = Schema.Struct({
   pictures: Schema.Array(SvgPicture),
   width: Schema.Int,
   height: Schema.Int,
+  /** The most bytes it may be as a PNG: a larger one is drawn as a JPEG. Without it, always a PNG. */
+  pngMost: Schema.optionalKey(Schema.Int),
 });
 export type PictureAsk = typeof PictureAsk.Type;
 
@@ -274,7 +276,7 @@ export type PictureAsk = typeof PictureAsk.Type;
  * `asks` until the page's Controller answers it. */
 export const Pages = defineService("pages", {
   asks: Schema.Struct({ pictures: Schema.Array(PictureAsk) }),
-  /** The picture, a base64 PNG. */
+  /** The picture, a base64 PNG, or JPEG where `pngMost` lets it. */
   drew: { input: { ask: Schema.String, png: Schema.String } },
   failed: { input: { ask: Schema.String, message: Schema.String } },
 });
@@ -502,9 +504,9 @@ export const Tools = defineService("tools", {
     errors: [DeckNotFound, SlideNotFound, PageUnanswered, SlideDrawFailed],
     timeout: "1 minute",
     tool: {
-      title: "Look at a slide",
+      title: "Look at slides",
       description:
-        "A picture of a slide as the person sees it, to check layout and overlap. Look after every edit; matter_slides_export keeps pictures as files.",
+        "A picture of one slide, or up to 8 on a sheet, as the person sees them, to check layout and overlap. Look after every edit; matter_slides_export keeps pictures as files.",
       read: true,
     },
   },
