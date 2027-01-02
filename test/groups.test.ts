@@ -260,6 +260,28 @@ it.effect(
 );
 
 it.effect(
+  "a long slide without groups reads whole, and isn't told its groups were left out",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* slides();
+      const { deck, slide } = yield* made(quark, "Long", [words("text", "Short", 48, 48, 60)]);
+      const sizeOf = (answer: unknown) => Buffer.byteLength(JSON.stringify(answer));
+      const before = yield* quark.agent.call(Tools.read, { deck, slide });
+      // Between the size a slide with groups is cut at and the most Matter takes.
+      const notes = "n".repeat(65_000 - sizeOf({ ...before, notes: "" }));
+      yield* edit(quark, deck, [
+        { op: "getSlide", key: { id: slide }, ref: "s" },
+        { op: "setSlideNotes", slide: { ref: "s" }, text: notes },
+      ]);
+      const read = yield* quark.agent.call(Tools.read, { deck, slide });
+      expect(sizeOf(read)).toBeGreaterThan(64_512);
+      expect(read.notes).toBe(notes);
+      expect(read.next).not.toContain("left out");
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
   "a picture whose file the deck doesn't hold says so, and takes a new one",
   () =>
     Effect.gen(function* () {
