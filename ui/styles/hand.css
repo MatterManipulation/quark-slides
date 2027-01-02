@@ -147,6 +147,9 @@
   z-index: 1;
   width: 24px;
   touch-action: none;
+  /* Held, an iPhone would select it, and turn all of the slide's page blue. */
+  -webkit-user-select: none;
+  user-select: none;
 }
 /* On its side, a slide alone has the whole screen (`useFullPage`). */
 .slides-hand[data-whole] {
