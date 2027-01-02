@@ -91,11 +91,14 @@ const PLACEHELD = new Set(["chart", "diagram", "ole", "media"]);
 /** Who called: the agent by the name Matter gives it. */
 export const callerName = Effect.map(caller, ({ name }) => name);
 
+/** The most bytes a read answers: Matter's limit, less what it wraps an answer in. */
+const READ_MOST = QUARK_LIMITS.agentResultBytes - 1024;
+
 /** A read as Matter takes it from an agent's call: past its limit, without what groups hold. */
 const fitting = <A extends { readonly things: readonly Thing[]; readonly next: string }>(
   answer: A,
 ) =>
-  Buffer.byteLength(JSON.stringify(answer)) <= QUARK_LIMITS.agentResultBytes
+  Buffer.byteLength(JSON.stringify(answer)) <= READ_MOST
     ? answer
     : {
         ...answer,
