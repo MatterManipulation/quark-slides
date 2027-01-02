@@ -207,7 +207,7 @@ const paragraph: FieldsOf<AutomationParagraphWrite> = {
   alignment: oneOf(ALIGNMENTS, { shown: 4 }),
   bulletVisible: opt("boolean", ""),
   bulletType: oneOf(["none", "char", "autonum"]),
-  bulletStyle: opt("string", "The character, or an autonum scheme such as arabicPeriod."),
+  bulletStyle: opt("string", "With autonum, its scheme, such as arabicPeriod."),
   indentLevel: opt("number", "1 to 9."),
   lineSpacing: opt(
     "number",
