@@ -25,7 +25,7 @@ it.effect(
       if (!slide) throw new Error("A slide was added");
       yield* fill(quark, made.deck, slide.id, "Hello");
       const looking = yield* Effect.forkChild(
-        quark.agent.mcp("matter_slides_look", { deck: made.deck, slide: slide.id }),
+        quark.agent.mcp("matter_slides_look", { deck: made.deck, slides: [slide.id] }),
       );
       const { pictures } = yield* quark.until(Pages.asks, ({ pictures }) => pictures.length > 0);
       const [ask] = pictures;
@@ -253,7 +253,7 @@ it.effect(
       if (!slide) throw new Error("A slide was added");
 
       const looking = yield* Effect.forkChild(
-        Effect.flip(quark.agent.call(Tools.look, { deck: made.deck, slide: slide.id })),
+        Effect.flip(quark.agent.call(Tools.look, { deck: made.deck, slides: [slide.id] })),
       );
       const { pictures } = yield* quark.until(Pages.asks, ({ pictures }) => pictures.length > 0);
       const [ask] = pictures;
@@ -271,7 +271,7 @@ it.effect(
 
       // Over MCP, the agent receives the coded failure and its guidance, not an internal defect.
       const mcpLooking = yield* Effect.forkChild(
-        quark.agent.mcp("matter_slides_look", { deck: made.deck, slide: slide.id }),
+        quark.agent.mcp("matter_slides_look", { deck: made.deck, slides: [slide.id] }),
       );
       const { pictures: again } = yield* quark.until(
         Pages.asks,

@@ -47,9 +47,24 @@ export const ImportCardInput = Schema.Struct({
   path: path.annotate({ description: "The absolute path of a .pptx or .potx." }),
   name: Schema.optionalKey(DeckName),
 });
+/** What an outline says of a deck, and of each slide. */
+export const outlineFields = {
+  size: Schema.Struct({ width: Schema.Finite, height: Schema.Finite }),
+  layouts: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+};
+export const outlinedSlide = {
+  id: Schema.String,
+  fingerprint: Schema.String,
+  title: Schema.String,
+  hidden: Schema.optionalKey(Schema.Literal(true)),
+  openComments: Schema.optionalKey(Schema.Int),
+};
 export const ImportCardResult = Schema.Struct({
   deck: Schema.String,
   slides: Schema.Int,
+  outline: Schema.optionalKey(
+    Schema.Struct({ ...outlineFields, slides: Schema.Array(Schema.Struct(outlinedSlide)) }),
+  ),
   next,
 });
 
@@ -80,12 +95,14 @@ export const EditCardResult = Schema.Struct({
 /** What `look` takes and answers: it has no card, as Matter shows the picture it attaches. */
 export const LookInput = Schema.Struct({
   deck: deckRef,
-  slide: slideRef,
+  slides: Schema.Array(slideRef)
+    .check(Schema.isMinLength(1), Schema.isMaxLength(8))
+    .annotate({ description: "One slide, drawn large, or up to 8, two across in this order." }),
 });
 export const LookResult = Schema.Struct({
   deck: Schema.String,
-  slide: Schema.String,
-  number: Schema.Int,
-  fingerprint: Schema.String,
+  slides: Schema.Array(
+    Schema.Struct({ id: Schema.String, number: Schema.Int, fingerprint: Schema.String }),
+  ),
   summary: Schema.String,
 });

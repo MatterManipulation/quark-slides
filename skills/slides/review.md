@@ -10,7 +10,7 @@
 
 When the person hands a deck over ("Hand to agent"), read `matter_slides_comments` first: it picks up the hand-off and gives the open comments, the gluons they attached, what they had selected and their note.
 
-1. Make what they ask, and look at each slide you changed.
+1. Make what they ask, and look at the slides you changed.
 2. Finish with `matter_slides_save_version`: a note for the person, and `replies` answering the comments you dealt with (each resolved unless `resolve: false`). Nothing to change? `unchanged: true` with a note.
 3. That ends the hand-off and tells the person once.
 

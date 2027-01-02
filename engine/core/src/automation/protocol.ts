@@ -162,6 +162,8 @@ export interface AutomationShapeRead {
   readonly hasTextFrame: boolean;
   readonly placeholder: AutomationPlaceholderRead | null;
   readonly parentGroup: AutomationHandle<'shape'> | null;
+  /** True for a picture whose image part the package doesn't hold. */
+  readonly missing?: true;
 }
 
 /** A shape fill. Colors are `#RRGGBB`; transparency is 0 to 1. */

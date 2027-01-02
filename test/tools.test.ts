@@ -76,6 +76,16 @@ it.effect(
         bytes: exported.byteLength,
       });
       const again = yield* quark.agent.call(Tools.import, { path: out, name: "Plan again" });
+      // What every agent asks for next comes with it.
+      const {
+        size,
+        layouts,
+        slides: outlined,
+      } = yield* quark.agent.call(Tools.outline, {
+        deck: again.deck,
+      });
+      expect(again.outline).toEqual({ size, layouts, slides: outlined });
+      expect(again.slides).toBe(outlined.length);
       const back = join(folder, "again.pptx");
       yield* quark.agent.call(Tools.export, { deck: again.deck, path: back });
       expect(new Uint8Array(yield* Effect.promise(() => readFile(back)))).toEqual(exported);

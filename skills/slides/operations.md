@@ -15,15 +15,15 @@ Lengths are points from the slide's top left; positions count from 0; colours ar
 
 Objects several operations take:
 - box: left (Points from the slide's left edge), top (Points from the slide's top edge), width, height
-- textFrame: autoSize (none (the box keeps its size), shape (grows to its text) or normal (text shrinks)), leftMargin (Points; 7.2 by default), rightMargin (Points; 7.2 by default), topMargin (Points; 3.6 by default), bottomMargin (Points; 3.6 by default), verticalAlignment (t, ctr or b), wordWrap
+- textFrame: autoSize (none (the box keeps its size), shape (grows to its text) or normal (text shrinks)), leftMargin (Points; 7.2 by default), rightMargin (Points; 7.2 by default), topMargin (Points; 3.6 by default), bottomMargin (Points; 3.6 by default), verticalAlignment (t, ctr, b, …), wordWrap
 - font: name (A font family: design.md lists the safe ones), size, bold, italic, underline (sng, dbl or none), color, strikethrough, doubleStrikethrough, allCaps, smallCaps, superscript, subscript, highlightColor (`#RRGGBB`; null removes it)
-- paragraph: alignment (l, ctr, r or just), bulletVisible, bulletType (none, char or autonum), bulletStyle (The character, or an autonum scheme such as arabicPeriod), indentLevel (1 to 9), lineSpacing (With rule multiple, lines (1 single, 0.9 tighter); with exactly, points), lineSpacingRule (multiple or exactly; applied before lineSpacing), spaceBefore, spaceAfter, lineUnitBefore (Lines; not with spaceBefore), lineUnitAfter (Lines; not with spaceAfter), leftIndent, firstLineIndent (Points; negative hangs the first line)
+- paragraph: alignment (l, ctr, r, just, …), bulletVisible, bulletType (none, char, autonum), bulletStyle (With autonum, its scheme, such as arabicPeriod), indentLevel (1 to 9), lineSpacing (With rule multiple, lines (1 single, 0.9 tighter); with exactly, points), lineSpacingRule (multiple or exactly; applied before lineSpacing), spaceBefore, spaceAfter, lineUnitBefore (Lines; not with spaceBefore), lineUnitAfter (Lines; not with spaceAfter), leftIndent, firstLineIndent (Points; negative hangs the first line)
 - fill, by `kind`:
   - solid: color*, transparency (0 to 1)
   - clear
   - transparency: transparency* (0 to 1, of the solid fill it has)
   - image: path* (The absolute path of a PNG, JPEG or GIF, stretched)
-- line: visible (False removes the outline), color, weight, dashStyle (solid, dash, dot, lgDash, …), style (sng, dbl, …), transparency (0 to 1), head (Start-of-line end: none, triangle, arrow, stealth, oval or diamond), tail (End-of-line end; as head)
+- line: visible (False removes the outline), color, weight, dashStyle (solid, dot, dash, lgDash, …), style (sng, dbl, …), transparency (0 to 1), head (At its start: none, triangle, arrow, stealth, oval, diamond), tail (At its end; as head)
 
 ## Slides
 
@@ -121,7 +121,7 @@ Objects several operations take:
 - **readTableCell** shape*, row*, column*: Answers one cell's text.
 - **setTableSize** shape*, target* (column or row), index*, size*: Sets one column's width or one row's height.
 - **setTableStyle** shape*, style* {firstRow (Style the first row as a header), lastRow, firstColumn, lastColumn, bandedRows, bandedColumns, styleName (A table style by name; null removes it)}: Turns a table's header row and banding on or off, or picks a table style.
-- **styleTable** shape*, style* {headerFill (`#RRGGBB`; null clears row 0 fill), headerColor (Row 0 text colour (`#RRGGBB`)), headerBold (Bold on row 0 text), bodyFill (`#RRGGBB`; null clears body fill (and row 0 if headerFill absent)), bodyColor (Body text colour (`#RRGGBB`; row 0 too if headerColor absent)), bandedFill (`#RRGGBB` for alternating body rows (rows 2, 4, …); null clears), bandedColor (Alternating body rows text colour (`#RRGGBB`)), rules (none, horizontal or all), ruleColor (`#RRGGBB`; #CCCCCC when absent), ruleWidth (Points; 0.75 when absent)}: Styles a whole table in one step: header, body and banded-row fills and text colours, and grid rules (none, horizontal, all) with colour and width. A new table starts plain with no grid.
+- **styleTable** shape*, style* {headerFill (`#RRGGBB`; null clears row 0 fill), headerColor (Row 0 text colour (`#RRGGBB`)), headerBold (Bold on row 0 text), bodyFill (`#RRGGBB`; null clears body fill (and row 0 if headerFill absent)), bodyColor (Body text colour (`#RRGGBB`; row 0 too if headerColor absent)), bandedFill (`#RRGGBB` for alternating body rows (rows 2, 4, …); null clears), bandedColor (Alternating body rows text colour (`#RRGGBB`)), rules (none, horizontal, all), ruleColor (`#RRGGBB`; #CCCCCC when absent), ruleWidth (Points; 0.75 when absent)}: Styles a whole table in one step: header, body and banded-row fills and text colours, and grid rules (none, horizontal, all) with colour and width. A new table starts plain with no grid.
   `{"op":"styleTable","shape":{"ref":"t"},"style":{"headerFill":"#1F2937","headerColor":"#FFFFFF","headerBold":true,"bodyFill":"#FFFFFF","bandedFill":"#F3F4F6","bodyColor":"#111827","rules":"horizontal","ruleColor":"#D1D5DB","ruleWidth":0.75}}`
 - **setTableCellBorder** shape*, cell*, side* (left, right, top, bottom, all, outside, inside, insideHorizontal, insideVertical, diagonalDown or diagonalUp), line*: Sets borders of a cell or cell range. Neighbouring cells share one edge: setting one side sets the neighbour's opposite side once, and the answer says which edge(s) it touched.
   `{"op":"setTableCellBorder","shape":{"ref":"t"},"cell":{"row":0},"side":"bottom","line":{"color":"#111111","weight":1}}`

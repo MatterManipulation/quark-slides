@@ -1,17 +1,21 @@
 // Slide SVG previews: repeated pictures are charged per emitted use so the serialized SVG stays
 // within the inline budget and Matter's 4 MiB call-answer limit.
 import { randomFillSync } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { PNG } from "pngjs";
 import { openStore } from "../engine/core/src/automation/commands/open-store.ts";
 import { createStoreAutomationHost } from "../engine/core/src/automation/server-host.ts";
-import { readPptx } from "../engine/core/src/store/index.ts";
-import { PICTURE_FILE, slideSvg } from "../src/look.js";
+import { presentationInfo, readPptx } from "../engine/core/src/store/index.ts";
+import { SlidesLibrary } from "../src/library.js";
+import { PICTURE_FILE, pictureOf, slideSvg } from "../src/look.js";
+import type { PictureAsk } from "../src/service.js";
+import { drawSlides, sheetOf } from "../src/sheet.js";
 import { loadMeasurer } from "../src/text.js";
 import { packagedFiles } from "./packaged-files.js";
+import { fixture, scratch } from "./support.js";
 
 const BLANK = join(import.meta.dirname, "../assets/blank.pptx");
 
@@ -120,4 +124,126 @@ it.effect(
         "LiberationSerif-Regular.ttf",
       ]);
     }).pipe(Effect.scoped),
+);
+
+/** A package's slides after `operations`, and what draws them with no library's lane: taking it
+ * fails. `asked` holds what the page was asked, which answers `answer`. */
+const drawing = Effect.fn(function* (
+  operations: Record<string, unknown>[],
+  from = BLANK,
+  answer: Uint8Array = new Uint8Array(Buffer.from("89504e470d0a1a0a", "hex")),
+) {
+  const measurer = yield* loadMeasurer(yield* packagedFiles());
+  const parsed = readPptx(new Uint8Array(readFileSync(from)));
+  if (!parsed.ok) throw new Error("the deck failed to parse");
+  const store = openStore(parsed.pkg);
+  const done = createStoreAutomationHost(store, { measurer }).execute({
+    operations: operations as never,
+  });
+  if (!done.ok) throw new Error(JSON.stringify(done.results));
+  const folder = yield* scratch;
+  const asked: Omit<PictureAsk, "id">[] = [];
+  const library = {
+    folder: (name: string) => join(folder, name),
+    measurer: Effect.succeed(measurer),
+    serial: () => Effect.die("the library's lane was taken"),
+  };
+  return {
+    pkg: store.package,
+    ids: presentationInfo(store.package).slides.map(({ sldId }) => sldId),
+    measurer,
+    folder,
+    library,
+    asked,
+    pages: {
+      draw: (ask: Omit<PictureAsk, "id">) =>
+        Effect.sync(() => {
+          asked.push(ask);
+          return answer;
+        }),
+    },
+  };
+});
+const over = (library: object) => Effect.provideService(SlidesLibrary, library as never);
+/** Where each slide sits on a sheet. */
+const places = (svg: string) =>
+  [...svg.matchAll(/<svg x="(\d+)" y="(\d+)"/g)].map(([, x, y]) => [Number(x), Number(y)]);
+const pictured = (at: number) => [
+  { op: "addSlide" },
+  {
+    op: "addShape",
+    container: { result: at },
+    shape: { kind: "picture", base64: Buffer.from(SHARED).toString("base64") },
+    box: { left: 20, top: 20, width: 200, height: 200 },
+  },
+];
+const SHARED = bigPng();
+
+it.effect("a sheet sets slides two across in order, sharing a picture's file but no SVG id", () =>
+  Effect.gen(function* () {
+    const { pkg, ids, library, pages, asked, folder } = yield* drawing([
+      ...pictured(0),
+      ...pictured(2),
+      ...pictured(4),
+    ]);
+    const { slides, notes } = yield* drawSlides(pages, pkg, ids).pipe(over(library));
+    expect(slides.map(({ number }) => number)).toEqual([1, 2, 3]);
+    expect(notes).toContain("look at one slide");
+    const [ask] = asked;
+    expect(ask).toMatchObject({ width: 1288, height: 728 });
+    expect(places(ask?.svg ?? "")).toEqual([
+      [0, 0],
+      [648, 0],
+      [0, 368],
+    ]);
+    // One file, named once, for the three slides that show it, and gone once drawn.
+    expect(ask?.pictures).toHaveLength(1);
+    expect(ask?.svg.split(`href="${ask.pictures[0]?.ref}"`)).toHaveLength(4);
+    expect(readdirSync(folder)).toEqual([]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("slides with gradients and clips keep their own on a sheet", () =>
+  Effect.gen(function* () {
+    const { pkg, ids, library, pages, asked } = yield* drawing([], fixture("gradients.pptx"));
+    const [first = ""] = ids;
+    yield* drawSlides(pages, pkg, [first, first]).pipe(over(library));
+    const made = [...(asked[0]?.svg ?? "").matchAll(/ id="([^"]+)"/g)].map(([, id]) => id);
+    expect(made.length).toBeGreaterThan(1);
+    expect(new Set(made).size).toBe(made.length);
+  }).pipe(Effect.scoped),
+);
+
+it("a sheet follows its slides' shape, and a very tall picture is drawn smaller whole", () => {
+  const slide = (width: number, height: number) => ({
+    svg: `<svg viewBox="0 0 1 1" width="${width}" height="${height}"></svg>`,
+    fonts: [],
+    pictures: [],
+    files: [],
+    width,
+    height,
+  });
+  expect(sheetOf([slide(640, 480), slide(640, 480)])).toMatchObject({ width: 1288, height: 480 });
+  const tall = slide(640, 905);
+  const sheet = sheetOf([tall, tall, tall, tall, tall, tall, tall, tall]);
+  expect(sheet).toMatchObject({ width: 707, height: 2000 });
+  expect(sheet.svg).toContain('viewBox="0 0 1288 3644"');
+  expect(places(sheet.svg).at(-1)).toEqual([648, 2739]);
+  expect(sheetOf([slide(1280, 5120)])).toMatchObject({ width: 500, height: 2000 });
+});
+
+it.effect("a picture past what an answer holds isn't attached, and a JPEG says it is one", () =>
+  Effect.gen(function* () {
+    const jpeg = new Uint8Array(Buffer.from("ffd8ffe0", "hex"));
+    expect(pictureOf(Buffer.from(jpeg).toString("base64"))).toEqual(jpeg);
+    const small = yield* drawing([{ op: "addSlide" }], BLANK, jpeg);
+    const { part } = yield* drawSlides(small.pages, small.pkg, small.ids).pipe(over(small.library));
+    expect(part).toEqual({ image: jpeg, mimeType: "image/jpeg" });
+    // The page is told when to draw one.
+    expect(small.asked[0]?.pngMost).toBe(1024 * 1024);
+    const large = yield* drawing([{ op: "addSlide" }], BLANK, new Uint8Array(3 * 1024 * 1024));
+    expect(
+      yield* Effect.flip(drawSlides(large.pages, large.pkg, large.ids).pipe(over(large.library))),
+    ).toMatchObject({ _tag: "SLIDE_DRAW_FAILED" });
+  }).pipe(Effect.scoped),
 );

@@ -3,6 +3,11 @@
 ## Unreleased
 
 - An agent makes everyday changes to a deck from the Slides skill alone, without first reading the whole list of edit steps, which is also 40% shorter.
+- An agent looks at up to eight slides in one call, on one sheet, instead of one call and one full picture for each. A slide of large photos comes as a JPEG, where its picture could be too large to send.
+- Agents see what is inside a group: its words, tables and pictures, text there that overflows its box, and how to change them, and can comment on any of it. A comment's dot sits on its thing in a group too. They are also told when a picture's file is missing from the deck.
+- Bringing a .pptx in tells an agent its slides and layouts at once, which every agent asked for next.
+- An export that fails no longer adds a version to the deck, and exporting a .pptx to a folder's path says to give a file instead of offering to replace the folder.
+- When an agent's edit is refused, it says what to give: the values a field takes, the file that isn't a picture, the cell a table's text needs. A bullet type that doesn't exist is refused instead of changing nothing, a name several decks share answers their ids, and a version that isn't there says where they're listed.
 
 ## 0.2.0
 
