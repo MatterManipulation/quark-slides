@@ -151,7 +151,13 @@ function textTarget(
     txBody = ctx.batch.element(at.part, id);
   }
   if (!txBody)
-    throw new AutomationFailure('unsupported-content', 'that shape has no text frame', 'no-text');
+    throw new AutomationFailure(
+      'unsupported-content',
+      tblOf(at.el)
+        ? 'a table holds text in its cells: give cell ({row, column}) to an operation that takes it'
+        : 'that shape has no text frame',
+      'no-text'
+    );
   return { at, txBody, slideNumber: slideNumberOf(ctx.batch, at.part) };
 }
 
@@ -345,7 +351,7 @@ function xmlTextCheck(text: string): void {
   if (!isValidXmlText(text.replace(/\v/g, ' '))) badArgument('text');
 }
 
-const ANCHORS: Readonly<Record<string, [string, boolean]>> = {
+export const ANCHORS: Readonly<Record<string, [string, boolean]>> = {
   t: ['t', false],
   ctr: ['ctr', false],
   b: ['b', false],
@@ -392,7 +398,7 @@ export function readTextFrame(
 }
 
 /** The `a:bodyPr` autofit element of each `autoSize` value (EG_TextAutofit, 21.1.2.1.1). */
-const AUTOSIZES: Readonly<Record<string, string>> = Object.assign(Object.create(null), {
+export const AUTOSIZES: Readonly<Record<string, string>> = Object.assign(Object.create(null), {
   none: 'noAutofit',
   normal: 'normAutofit',
   shape: 'spAutoFit',
@@ -962,7 +968,7 @@ export function readParagraph(
 }
 
 /** `ST_TextAlignType` (ECMA-376 Part 1, 20.1.10.59). */
-const ALIGNMENTS = new Set(['l', 'ctr', 'r', 'just', 'justLow', 'dist', 'thaiDist']);
+export const ALIGNMENTS = new Set(['l', 'ctr', 'r', 'just', 'justLow', 'dist', 'thaiDist']);
 
 export function setParagraph(
   ctx: TextPlanContext,
