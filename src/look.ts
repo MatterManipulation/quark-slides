@@ -32,6 +32,7 @@ const PICTURE_WAIT = "30 seconds";
 /** The largest picture the page may hand back. */
 const PICTURE_MAX_BYTES = 8 * 1024 * 1024;
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const JPEG = [0xff, 0xd8, 0xff];
 const MIME: Readonly<Record<string, string>> = {
   png: "image/png",
   jpg: "image/jpeg",
@@ -43,7 +44,7 @@ const MIME: Readonly<Record<string, string>> = {
 /** How many bytes of pictures a slide's SVG carries inline; past them, pictures go as files.
  * Inline, a picture draws wherever the SVG goes (another computer's list of decks); as a file,
  * only where the deck's computer's files are read. A call's answer is 4 MB at most. */
-const INLINE_MOST = 2 * 1024 * 1024;
+export const INLINE_MOST = 2 * 1024 * 1024;
 
 /** How an SVG names a picture kept as a file: this and the picture's name. The window resolves
  * only the names `slideSvg` lists in `pictures`, never one it finds in the SVG. */
@@ -74,6 +75,8 @@ export function slideSvg(
   measurer: Measurer,
   folder: string,
   width = LOOK_WIDTH,
+  /** What its ids start with, so slides in one SVG don't share any; and the bytes it may carry. */
+  { idPrefix = "look", inline = INLINE_MOST } = {},
 ) {
   const slide = resolveSlide(pkg, index);
   if (!slide) return undefined;
@@ -84,7 +87,7 @@ export function slideSvg(
   const encoded = new Map<Uint8Array, string>();
   const inlined = new Map<string, { readonly mime: string; readonly bytes: Uint8Array }>();
   const charged = new Map<string, number>();
-  let room = INLINE_MOST;
+  let room = inline;
   const fileRef = (mime: string, bytes: Uint8Array) => {
     const path = join(folder, nameOf(bytes));
     const ref = `${PICTURE_FILE}${nameOf(bytes)}`;
@@ -111,7 +114,7 @@ export function slideSvg(
       }
       return fileRef(mime, part.bytes);
     },
-    idPrefix: "look",
+    idPrefix,
     hitTargets: false,
   });
   // A tiled fill repeats one returned URL across several <image> elements: charge every extra
@@ -152,7 +155,8 @@ export function slideSvg(
 export const pictureOf = (png: string): Uint8Array | string => {
   const data = new Uint8Array(Buffer.from(png, "base64"));
   if (data.length > PICTURE_MAX_BYTES) return "a picture too large";
-  if (!PNG.every((byte, index) => data[index] === byte)) return "a picture that isn't a PNG";
+  if (![PNG, JPEG].some((type) => type.every((byte, index) => data[index] === byte)))
+    return "a picture that isn't a PNG or JPEG";
   return data;
 };
 

@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- An agent looks at up to eight slides in one call, on one sheet, instead of one call and one full picture for each. A slide of large photos comes as a JPEG, where its picture could be too large to send.
+
 ## 0.2.0
 
 - A phone held sideways, or any short window, gives the slide all the height: the slides are a narrow rail beside it, the deck's row is one line with the zoom and the speaker notes, and notes, comments and versions open beside the slide. The slide is always fitted whole, however little room it has, and so is a slide show's and the presenter view's.

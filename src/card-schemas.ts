@@ -80,12 +80,14 @@ export const EditCardResult = Schema.Struct({
 /** What `look` takes and answers: it has no card, as Matter shows the picture it attaches. */
 export const LookInput = Schema.Struct({
   deck: deckRef,
-  slide: slideRef,
+  slides: Schema.Array(slideRef)
+    .check(Schema.isMinLength(1), Schema.isMaxLength(8))
+    .annotate({ description: "One slide, drawn large, or up to 8, two across in this order." }),
 });
 export const LookResult = Schema.Struct({
   deck: Schema.String,
-  slide: Schema.String,
-  number: Schema.Int,
-  fingerprint: Schema.String,
+  slides: Schema.Array(
+    Schema.Struct({ id: Schema.String, number: Schema.Int, fingerprint: Schema.String }),
+  ),
   summary: Schema.String,
 });

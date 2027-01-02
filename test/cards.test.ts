@@ -68,7 +68,7 @@ it.effect(
 
       // look answers what it saw, and the picture is attached for the agent.
       const looking = yield* Effect.forkChild(
-        quark.agent.mcp("matter_slides_look", { deck, slide: slideId }),
+        quark.agent.mcp("matter_slides_look", { deck, slides: [slideId] }),
       );
       const { pictures } = yield* quark.until(Pages.asks, ({ pictures }) => pictures.length > 0);
       const [ask] = pictures;
@@ -78,8 +78,7 @@ it.effect(
       const [answer] = looked.content;
       expect(JSON.parse(answer?.type === "text" ? answer.text : "{}")).toMatchObject({
         deck,
-        slide: slideId,
-        number: 1,
+        slides: [{ id: slideId, number: 1 }],
       });
       expect(looked.content).toContainEqual(
         expect.objectContaining({ type: "image", mimeType: "image/png", data: PIXEL }),
