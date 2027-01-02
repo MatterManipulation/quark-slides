@@ -145,6 +145,7 @@ export class SlideDrawFailed extends CodedError<SlideDrawFailed>()("SLIDE_DRAW_F
 export class ExportUnfit extends CodedError<ExportUnfit>()("EXPORT_UNFIT", {
   fields: { need: Schema.String },
   message: "Slides can't export that there.",
+  guidance: "Choose another name or place for it.",
   agentGuidance: ({ need }) => need,
 }) {}
 
