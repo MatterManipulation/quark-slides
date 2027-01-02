@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.4.0
 
 - On a phone the slides are the page: under each other at the screen's full width, with a deck's name, comments and everything else in the head and the bar. The toolbar, the zoom, the notes and the strip of small slides are gone from it.
 - Tap a slide to have it alone: tap words to edit them where they are, with bold, italic, size and colour in the bar, swipe to the next slide, pinch to look closer. A swipe no longer moves what is under the finger.
