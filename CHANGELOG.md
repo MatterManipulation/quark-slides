@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.3.0
 
 - An agent makes everyday changes to a deck from the Slides skill alone, without first reading the whole list of edit steps, which is also 40% shorter.
 - An agent looks at up to eight slides in one call, on one sheet, instead of one call and one full picture for each. A slide of large photos comes as a JPEG, where its picture could be too large to send.
