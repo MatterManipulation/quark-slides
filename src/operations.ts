@@ -476,7 +476,7 @@ export const OPERATIONS = {
     "Slides",
     "Shows or hides slide numbers, the footer and the date.",
     {
-      slides: opt("refs", "The slides; every slide when absent."),
+      slides: opt("refs", "A list of `{ref}`; every slide when absent."),
       settings: req("object", "", { fields: headerFooter }),
     },
     { op: "setHeaderFooter", settings: { slideNumberVisible: true, hideOnTitleSlides: true } },
@@ -604,7 +604,7 @@ export const OPERATIONS = {
   group: op(
     "Things",
     "Groups things of one slide; answers the group's id.",
-    { shapes: req("refs", "Two or more things.") },
+    { shapes: req("refs", "A list of two or more `{ref}`.") },
     { op: "group", shapes: [t, { ref: "u" }], ref: "g" },
   ),
   ungroup: op(

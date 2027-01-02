@@ -54,7 +54,7 @@ Objects several operations take:
 - **setTransition** slide*, transition* {kind (fade, push, wipe, split, cut or none), durationMs (10 to 59000), advanceOnClick, advanceAfterMs (Milliseconds; null removes it), direction (l, u, r, d (push, wipe); horzIn, horzOut, vertIn, vertOut (split)), throughBlack (fade and cut), remove (true removes the transition)}: Sets how a slide comes in.
   `{"op":"setTransition","slide":{"ref":"s"},"transition":{"kind":"fade","durationMs":400}}`
 - **readTransition** slide*: Answers a slide's transition.
-- **setHeaderFooter** slides (The slides; every slide when absent), settings* {slideNumberVisible, footerVisible, footerText (One line), dateVisible, dateText (One line), dateFixed (False shows today's date), hideOnTitleSlides}: Shows or hides slide numbers, the footer and the date.
+- **setHeaderFooter** slides (A list of `{ref}`; every slide when absent), settings* {slideNumberVisible, footerVisible, footerText (One line), dateVisible, dateText (One line), dateFixed (False shows today's date), hideOnTitleSlides}: Shows or hides slide numbers, the footer and the date.
 - **readHeaderFooter** slide*: Answers what a slide shows of number, footer and date.
 - **addSection** name*, slide*: Starts a named section at a slide.
 - **listSections**: Answers the sections.
@@ -81,7 +81,7 @@ Objects several operations take:
   `{"op":"setShape","shape":{"ref":"t"},"props":{"left":48,"width":400,"name":"Headline"}}`
 - **replacePicture** shape* (A picture), path* (The absolute path of a PNG, JPEG or GIF): Swaps a picture's image; it keeps its id, name, layer and alt text, and its box when the aspect matches (else fits inside it).
 - **setZOrder** shape*, position* (sendToBack, sendBackward, bringForward or bringToFront): Moves a thing back or forward among the others.
-- **group** shapes* (Two or more things): Groups things of one slide; answers the group's id.
+- **group** shapes* (A list of two or more `{ref}`): Groups things of one slide; answers the group's id.
 - **ungroup** group*: Ungroups a group.
 - **setShapeHyperlink** shape*, address* (A URL; null removes the link), screenTip: Links a thing to a web address.
 - **readAdjustments** shape*: Answers a shape's adjust handles (a rounded corner's radius, an arrow's head).
