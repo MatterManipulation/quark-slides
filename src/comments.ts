@@ -8,7 +8,8 @@ import { keepVersion, liveOf, type Open } from "./decks.js";
 import { CommentNotFound, SlideNotFound, ThingNotFound } from "./errors.js";
 import { SlidesLibrary } from "./library.js";
 import type { CommentRecord, DeckRecord, Region } from "./model.js";
-import { ask, slideById } from "./reads.js";
+import { slidePartOf, thingsOf } from "./person-edits.js";
+import { slideById } from "./reads.js";
 
 export const addComment = Effect.fn(function* (
   open: Open,
@@ -29,10 +30,10 @@ export const addComment = Effect.fn(function* (
       const slide = slideById(live.host, on.slide);
       if (!slide) return yield* new SlideNotFound({ slide: on.slide });
       if (on.thing !== undefined) {
-        const [thing] = ask(live.host, [
-          { op: "getShape", container: slide.handle, key: { id: on.thing }, orNull: true },
-        ]);
-        if (thing?.kind !== "handle") return yield* new ThingNotFound({ thing: on.thing });
+        const pkg = live.store.package;
+        const things = thingsOf(pkg, slidePartOf(pkg, slide.id) ?? "");
+        if (!things.some(({ id }) => id === on.thing))
+          return yield* new ThingNotFound({ thing: on.thing });
       }
       const version = yield* keepVersion(deck, { reason: "comment", by, reuse: true });
       const gluons = on.gluons?.length

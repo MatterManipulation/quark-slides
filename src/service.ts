@@ -339,6 +339,7 @@ const plainThing = Schema.Struct({
 type PlainThing = typeof plainThing.Type;
 export interface Thing extends PlainThing {
   readonly things?: readonly Thing[];
+  readonly holds?: number;
 }
 const thing: Schema.Codec<Thing> = Schema.Struct({
   ...plainThing.fields,
@@ -346,6 +347,9 @@ const thing: Schema.Codec<Thing> = Schema.Struct({
     Schema.Array(Schema.suspend((): Schema.Codec<Thing> => thing)).annotate({
       description: "What a group holds, boxes on the slide too.",
     }),
+  ),
+  holds: Schema.optionalKey(
+    Schema.Int.annotate({ description: "How many things a group holds, when they're left out." }),
   ),
 });
 const full = Schema.optionalKey(Schema.Boolean);
@@ -474,6 +478,9 @@ export const Tools = defineService("tools", {
       lines: Schema.optionalKey(Schema.Boolean).annotate({
         description: "True adds each text box's lines, as Slides breaks them.",
       }),
+      group: Schema.optionalKey(Schema.String).annotate({
+        description: "A group's id: reads only what it holds.",
+      }),
     },
     output: Schema.Struct({
       fingerprint: Schema.String,
@@ -483,7 +490,7 @@ export const Tools = defineService("tools", {
       notes: Schema.optionalKey(Schema.String),
       next,
     }),
-    errors: [DeckNotFound, SlideNotFound],
+    errors: [DeckNotFound, SlideNotFound, ThingNotFound],
     timeout: DECK_WORK,
     tool: {
       title: "Read a slide",

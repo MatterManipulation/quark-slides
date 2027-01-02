@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Agents see what is inside a group: its words, tables and pictures, text there that overflows its box, and how to change them. They are also told when a picture's file is missing from the deck.
+- Agents see what is inside a group: its words, tables and pictures, text there that overflows its box, and how to change them, and can comment on any of it. A comment's dot sits on its thing in a group too. They are also told when a picture's file is missing from the deck.
 
 ## 0.2.0
 

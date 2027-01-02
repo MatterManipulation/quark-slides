@@ -11,13 +11,14 @@ import { openStore } from "../engine/core/src/automation/commands/open-store.ts"
 import { createStoreAutomationHost } from "../engine/core/src/automation/server-host.ts";
 import { collaborationPort } from "../engine/core/src/editor/modules.ts";
 import { presentationInfo, readPptx } from "../engine/core/src/store/index.ts";
-import type { HandoffRecord } from "../src/model.js";
+import type { CommentRecord, HandoffRecord } from "../src/model.js";
 import { Pins } from "../ui/Comments.js";
 import { Said } from "../ui/DeckPlace.js";
 import { Dismissable, FLEETING_MS } from "../ui/Dismissable.js";
 import { UNHEARD_MS, useUnheard } from "../ui/HandOff.js";
 import type { OpenDeck } from "../ui/open-deck.js";
 import { DeckReplica, UNDO_REFUSED } from "../ui/replica.js";
+import { thingBoxes } from "../ui/use-deck.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -90,6 +91,70 @@ it("the part of the slide a comment is being written on stays drawn", async () =
   expect(region?.style.width).toBe("200px");
   await act(async () => draw(undefined));
   expect(container.querySelector("[data-marked]")).toBeNull();
+  await act(async () => root.unmount());
+});
+
+it("a comment's dot sits on its thing inside a scaled group in a group", async () => {
+  const file = readFileSync(join(import.meta.dirname, "../assets/blank.pptx"));
+  const parsed = readPptx(new Uint8Array(file));
+  if (!parsed.ok) throw new Error("blank deck failed to parse");
+  const store = openStore(parsed.pkg);
+  const dot = (left: number, top: number) => ({
+    op: "addShape" as const,
+    container: { result: 0 },
+    shape: { kind: "geometric" as const, geometry: "rect" },
+    box: { left, top, width: 100, height: 100 },
+  });
+  const done = createStoreAutomationHost(store).execute({
+    operations: [
+      { op: "addSlide" },
+      dot(100, 100),
+      dot(300, 300),
+      dot(500, 300),
+      { op: "group", shapes: [{ result: 1 }, { result: 2 }] },
+      { op: "group", shapes: [{ result: 4 }, { result: 3 }] },
+      // 500 × 300 at 100, 100 becomes 250 × 150 at 200, 50: all in it halves.
+      {
+        op: "setShape",
+        shape: { result: 5 },
+        props: { left: 200, top: 50, width: 250, height: 150 },
+      },
+      { op: "readShape", shape: { result: 2 } },
+    ],
+  });
+  if (!done.ok) throw new Error(JSON.stringify(done.results));
+  const read = done.results.at(-1);
+  if (read?.status !== "ok" || read.value.kind !== "shape") throw new Error("no shape");
+  const { id, left, top, width } = read.value.shape;
+  expect([left, top, width]).toEqual([300, 150, 50]);
+  const comment: CommentRecord = {
+    id: "c",
+    deck: "d",
+    version: 1,
+    slide: "256",
+    thing: id,
+    body: "Here",
+    by: "Planner",
+    at: "2026-11-27T00:00:00.000Z",
+    status: "open",
+    replies: [],
+  };
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(
+      <Pins
+        comments={[comment]}
+        box={{ left: 0, top: 0, width: 960, height: 540, points: 1 }}
+        things={thingBoxes(store.package, 0)}
+        picked={undefined}
+        marked={undefined}
+        onPick={() => {}}
+      />,
+    ),
+  );
+  const pin = container.querySelector<HTMLElement>(".slides-pin");
+  expect([pin?.style.left, pin?.style.top]).toEqual(["350px", "150px"]);
   await act(async () => root.unmount());
 });
 

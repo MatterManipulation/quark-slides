@@ -109,6 +109,10 @@ it.effect(
       ]);
       expect(read.next).toContain("Text overflows its box");
       expect(JSON.stringify(read)).not.toContain("missing");
+      // A comment sits on a thing at any depth.
+      yield* quark.agent.call(Tools.comment, { deck, slide, thing: idOf("tight"), body: "Cut?" });
+      const { comments } = yield* quark.agent.call(Tools.comments, { deck });
+      expect(comments).toMatchObject([{ slide, thing: idOf("tight"), body: "Cut?" }]);
       expect(yield* summaryOf(quark, deck, slide)).toContain(
         `Text overflows thing ${idOf("tight")} (height: `,
       );
@@ -208,6 +212,49 @@ it.effect(
       expect(Buffer.byteLength(JSON.stringify(read))).toBeLessThan(64 * 1024);
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
+);
+
+it.effect(
+  "a slide whose groups hold too much for one answer reads without it, and each group by its id",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* slides();
+      const { deck, slide } = yield* made(quark, "Dots", []);
+      const at = Array.from({ length: 240 }, (_, n) => n);
+      const groups: { id: string; dots: string[] }[] = [];
+      // A group an edit: one edit takes 500 steps at most.
+      for (const top of [0, 120, 240]) {
+        const { results } = yield* edit(quark, deck, [
+          { op: "getSlide", key: { id: slide }, ref: "s" },
+          ...at.map((n) => ({
+            op: "addShape",
+            container: { ref: "s" },
+            shape: { kind: "geometric", geometry: "ellipse" },
+            box: { left: (n % 40) * 20, top: top + Math.floor(n / 40) * 20, width: 10, height: 10 },
+            ref: `d${n}`,
+          })),
+          group("g", ...at.map((n) => `d${n}`)),
+        ]);
+        const idOf = (ref: string) => (results?.[ref] as { id: string } | undefined)?.id ?? "";
+        groups.push({ id: idOf("g"), dots: at.map((n) => idOf(`d${n}`)) });
+      }
+      const read = yield* quark.agent.call(Tools.read, { deck, slide });
+      expect(read.things).toMatchObject(
+        groups.map(({ id }) => ({ id, type: "group", holds: 240 })),
+      );
+      expect(read.things.some((each) => "things" in each)).toBe(false);
+      expect(read.next).toContain("read each with `group`");
+      const [, second] = groups;
+      const one = yield* quark.agent.call(Tools.read, { deck, slide, group: second?.id ?? "" });
+      expect(one.fingerprint).toBe(read.fingerprint);
+      expect(one.things.map(({ id }) => id)).toEqual(second?.dots);
+      expect(one.things[0]).toMatchObject({ type: "geometricShape", box: [0, 120, 10, 10] });
+      expect(one.next).not.toContain("left out");
+      expect(
+        yield* Effect.flip(quark.agent.call(Tools.read, { deck, slide, group: "9999" })),
+      ).toMatchObject({ _tag: "THING_NOT_FOUND" });
+    }).pipe(Effect.scoped),
+  { timeout: 240_000 },
 );
 
 it.effect(
