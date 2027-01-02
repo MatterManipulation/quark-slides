@@ -18,11 +18,17 @@ export interface StepRefused {
   readonly reason: string;
 }
 
+/** A step, as a refusal names it. */
+export type StepAt = Omit<StepRefused, "reason">;
+
 /** The fields an operation takes, as a refusal lists them. */
 export const fieldList = (operation: Operation) => {
   const names = Object.keys(operation.fields);
   return names.length ? `${names.join(", ")}, ref` : "ref";
 };
+
+/** The most values a refusal names; past it, it says what the field's doc does. */
+const NAMED_MOST = 20;
 
 const typeOf = (value: unknown) =>
   value === null ? "null" : Array.isArray(value) ? "list" : typeof value;
@@ -67,8 +73,16 @@ const checkField = (
       }
       return field.fields ? checkFields(at, field.fields, object, files) : undefined;
     }
-    default:
-      return typeOf(value) === field.type ? undefined : `${at} is a ${field.type}`;
+    default: {
+      if (typeOf(value) !== field.type) return `${at} is a ${field.type}`;
+      const { values, doc } = field;
+      if (!values || values.includes(value as string)) return undefined;
+      const takes =
+        values.length > NAMED_MOST
+          ? `${doc.charAt(0).toLowerCase()}${doc.slice(1)}`
+          : `one of ${values.join(", ")}`;
+      return `${at} can't be "${value}". It is ${takes}`;
+    }
   }
 };
 
@@ -97,32 +111,33 @@ const checkFields = (
   return undefined;
 };
 
-/** The steps checked, and the files they name; or the first one refused. */
+/** The steps checked, and each file they name with the first step that does; or the first step
+ * refused. */
 export const checkSteps = (
   steps: readonly Record<string, unknown>[],
-): { ok: true; files: readonly string[] } | { ok: false; refused: StepRefused } => {
-  const files = new Set<string>();
+): { ok: true; files: ReadonlyMap<string, StepAt> } | { ok: false; refused: StepRefused } => {
+  const files = new Map<string, StepAt>();
   const named = new Set<string>();
   for (const [step, each] of steps.entries()) {
     const op = typeof each.op === "string" ? each.op : "";
     const ref = typeof each.ref === "string" ? each.ref : undefined;
-    const refuse = (reason: string) => ({
-      ok: false as const,
-      refused: { step, op, ...(ref !== undefined ? { ref } : {}), reason },
-    });
+    const here: StepAt = { step, op, ...(ref !== undefined ? { ref } : {}) };
+    const refuse = (reason: string) => ({ ok: false as const, refused: { ...here, reason } });
     const operation = operationOf(op);
     if (!operation)
       return refuse(op ? `there's no operation "${op}"` : "give op, the operation's name");
     if (each.ref !== undefined && (ref === undefined || ref === ""))
       return refuse("ref is a name for this step");
     if (ref !== undefined && named.has(ref)) return refuse(`an earlier step is named "${ref}"`);
-    const wrong = checkFields("", operation.fields, each, files, ["op", "ref"]);
+    const paths = new Set<string>();
+    const wrong = checkFields("", operation.fields, each, paths, ["op", "ref"]);
     if (wrong) return refuse(wrong);
+    for (const path of paths) if (!files.has(path)) files.set(path, here);
     const unnamed = refsIn(each).find((name) => !named.has(name));
     if (unnamed !== undefined) return refuse(`no earlier step is named "${unnamed}"`);
     if (ref !== undefined) named.add(ref);
   }
-  return { ok: true, files: [...files] };
+  return { ok: true, files };
 };
 
 /** The step names `value` points at, `{ref: name}` anywhere below its top level. */
@@ -175,7 +190,7 @@ export const toEngine = (
 /** The files a step reads, for the line the person approves. */
 export const filesOf = (steps: readonly Record<string, unknown>[]) => {
   const checked = checkSteps(steps);
-  return checked.ok ? checked.files : [];
+  return checked.ok ? [...checked.files.keys()] : [];
 };
 
 /** Text as an agent writes it: the engine reads paragraphs apart with `\r`. */
