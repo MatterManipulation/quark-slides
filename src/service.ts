@@ -245,7 +245,7 @@ export const Decks = defineService("decks", {
       replace: Schema.optionalKey(Schema.Boolean),
     },
     output: Schema.Struct({ path: Schema.String, version: VersionNumber }),
-    errors: [DeckNotFound, PathNotAbsolute, PathOnNetwork, FileExists, FileUnwritable],
+    errors: [DeckNotFound, PathNotAbsolute, PathOnNetwork, ExportUnfit, FileExists, FileUnwritable],
     timeout: DECK_WORK,
   },
   /** Path of the deck's `.pptx` (or kept version) in `dataDir` for `client.openPath`/`fileUrl`. */

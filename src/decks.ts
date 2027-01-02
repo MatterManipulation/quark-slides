@@ -137,9 +137,9 @@ type Unkept = typeof UnkeptWhy.Type;
 const AppliedChangesJson = Schema.fromJsonString(Schema.Array(AppliedChangeSchema));
 
 /** Writes `bytes` whole or not at all: a reader never sees half a deck. */
-const writeWhole = (path: string, bytes: Uint8Array) =>
+export const writeWhole = (path: string, bytes: Uint8Array) =>
   Effect.promise(async () => {
-    const part = `${path}.${randomUUID()}.part`;
+    const part = join(dirname(path), `${randomUUID()}.part`);
     try {
       await writeFile(part, bytes);
       await rename(part, path);

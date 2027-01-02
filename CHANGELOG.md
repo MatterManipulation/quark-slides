@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- An export that fails no longer adds a version to the deck or leaves half a file in place of a good one, and exporting a .pptx to a folder's path says to give a file instead of offering to replace the folder.
+
 ## 0.2.0
 
 - A phone held sideways, or any short window, gives the slide all the height: the slides are a narrow rail beside it, the deck's row is one line with the zoom and the speaker notes, and notes, comments and versions open beside the slide. The slide is always fitted whole, however little room it has, and so is a slide show's and the presenter view's.

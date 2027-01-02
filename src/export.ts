@@ -1,11 +1,11 @@
 // A deck written out: as a `.pptx`, its file as it is, which is also kept as a version; or as
 // pictures of its slides, PNGs the page draws as it draws a look.
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import * as Effect from "effect/Effect";
 import { presentationInfo } from "../engine/core/src/store/index.ts";
-import { deckFile, keepPictures, keepVersion, liveOf, type Open } from "./decks.js";
+import { deckFile, keepPictures, keepVersion, liveOf, type Open, writeWhole } from "./decks.js";
 import { diskPath } from "./disk-path.js";
 import { ExportUnfit, FileExists, FileUnwritable, SlideNotFound } from "./errors.js";
 import { SlidesLibrary } from "./library.js";
@@ -30,7 +30,9 @@ interface Over<E, R> {
 }
 
 /** Writes `deck` to `path`, over a file there only with `replace`, and answers the version
- * it is: a new one unless the latest is the same. */
+ * it is: a new one unless the latest is the same. The version is kept once the file is
+ * written whole, in the same turn of the lane, so it is the file's bytes and a failed export
+ * keeps none. */
 export const exportTo = Effect.fn(function* <E = never, R = never>(
   deck: DeckRecord,
   to: { path: string } & Over<E, R>,
@@ -44,23 +46,25 @@ export const exportTo = Effect.fn(function* <E = never, R = never>(
   return yield* serial(
     Effect.gen(function* () {
       const there = yield* isThere(path);
+      if (there === "folder")
+        return yield* new ExportUnfit({
+          need: `${path} is a folder: give the path of a .pptx file to write.`,
+        });
       if (there && !to.replace) return yield* new FileExists({ path });
+      const bytes = yield* Effect.promise(() => readFile(deckFile(folder(deck.id))));
+      // A link stays one: the file it names is written.
+      const file = yield* Effect.promise(() => realpath(path).catch(() => path));
+      yield* writeWhole(file, bytes).pipe(
+        Effect.catchDefect((cause) => Effect.fail(new FileUnwritable({ path, cause }))),
+      );
       const version = yield* keepVersion(deck, {
         reason: "export",
         by,
         reuse: true,
         ...(agent ? { agent } : {}),
       });
-      yield* Effect.tryPromise({
-        try: () => copyFile(deckFile(folder(deck.id)), path),
-        catch: (cause) => new FileUnwritable({ path, cause }),
-      });
-      const info = yield* Effect.tryPromise({
-        try: () => stat(path),
-        catch: (cause) => new FileUnwritable({ path, cause }),
-      });
-      return { version: version.n, bytes: info.size };
-    }),
+      return { version: version.n, bytes: bytes.byteLength };
+    }).pipe(Effect.uninterruptible),
   );
 });
 
