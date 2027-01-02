@@ -313,7 +313,7 @@ export function setTableStyle(
   return { kind: 'applied' };
 }
 
-const RULE_MODES = new Set(['none', 'horizontal', 'all']);
+export const RULE_MODES = new Set(['none', 'horizontal', 'all']);
 /** The fields of a `styleTable` that set only its rules. */
 const RULE_FIELDS: ReadonlySet<string> = new Set(['rules', 'ruleColor', 'ruleWidth']);
 

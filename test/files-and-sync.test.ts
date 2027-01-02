@@ -2,7 +2,7 @@
 // deck the person makes.
 import { randomFillSync } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -62,6 +62,79 @@ it.effect(
         .call(Decks.deckPath, { deck: imported.id, version: 99 })
         .pipe(Effect.flip);
       expect(missingVersion.code).toBe("VERSION_NOT_FOUND");
+    }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+it.effect(
+  "an export that fails keeps no version and leaves the files there as they were",
+  () =>
+    Effect.gen(function* () {
+      const quark = yield* slides("confirmed");
+      const folder = yield* scratch;
+      const { deck } = yield* quark.agent.call(Tools.import, { path: fixture("sample.pptx") });
+      const { slides: all } = yield* quark.agent.call(Tools.outline, { deck });
+      yield* edit(quark, deck, [
+        { op: "getSlide", key: { id: all[0]?.id ?? "" } },
+        {
+          op: "addShape",
+          container: { result: 0 },
+          shape: { kind: "textBox", text: "Changed since version 1" },
+          box: { left: 20, top: 20, width: 400 },
+        },
+      ]);
+      const versions = Effect.map(quark.agent.call(Tools.versions, { deck }), (kept) =>
+        kept.versions.map(({ version }) => version),
+      );
+      const before = yield* versions;
+
+      const missing = yield* Effect.flip(
+        quark.agent.call(Tools.export, { deck, path: join(folder, "none", "plan.pptx") }),
+      );
+      expect(missing).toMatchObject({ _tag: "FILE_UNWRITABLE" });
+      expect(yield* versions).toEqual(before);
+
+      // A folder is refused at once, replace or not, and the person isn't asked.
+      const taken = join(folder, "taken");
+      yield* Effect.promise(() => mkdir(taken));
+      for (const replace of [false, true]) {
+        const unfit = yield* Effect.flip(
+          quark.agent.call(Tools.export, { deck, path: taken, replace }),
+        );
+        expect(unfit).toMatchObject({
+          _tag: "EXPORT_UNFIT",
+          need: `${taken} is a folder: give the path of a .pptx file to write.`,
+        });
+        const shown = yield* Effect.flip(
+          quark.call(Decks.exportFile, { deck, path: taken, replace }),
+        );
+        expect(shown).toMatchObject({
+          code: "EXPORT_UNFIT",
+          message: "Slides can't export that there.",
+          guidance: "Choose another name or place for it.",
+        });
+      }
+      expect(quark.asked).toEqual([]);
+      expect(yield* versions).toEqual(before);
+      expect(yield* Effect.promise(() => readdir(folder))).toEqual(["taken"]);
+
+      // The version kept is the file written, through a link too, with nothing left beside it.
+      const out = join(folder, "plan.pptx");
+      const link = join(folder, "link.pptx");
+      yield* Effect.promise(() => writeFile(out, "old").then(() => symlink(out, link)));
+      const { version } = yield* quark.call(Decks.exportFile, { deck, path: link, replace: true });
+      expect(yield* versions).toHaveLength(before.length + 1);
+      const kept = yield* quark.call(Decks.deckPath, { deck, version });
+      const [written, held] = yield* Effect.promise(() =>
+        Promise.all([readFile(out), readFile(kept.path)]),
+      );
+      expect(Buffer.compare(written, held)).toBe(0);
+      expect((yield* Effect.promise(() => lstat(link))).isSymbolicLink()).toBe(true);
+      expect((yield* Effect.promise(() => readdir(folder))).sort()).toEqual([
+        "link.pptx",
+        "plan.pptx",
+        "taken",
+      ]);
     }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );

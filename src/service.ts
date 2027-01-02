@@ -14,6 +14,8 @@ import {
   LookInput,
   LookResult,
   next,
+  outlinedSlide,
+  outlineFields,
   slideRef,
 } from "./card-schemas.js";
 import {
@@ -245,7 +247,7 @@ export const Decks = defineService("decks", {
       replace: Schema.optionalKey(Schema.Boolean),
     },
     output: Schema.Struct({ path: Schema.String, version: VersionNumber }),
-    errors: [DeckNotFound, PathNotAbsolute, PathOnNetwork, FileExists, FileUnwritable],
+    errors: [DeckNotFound, PathNotAbsolute, PathOnNetwork, ExportUnfit, FileExists, FileUnwritable],
     timeout: DECK_WORK,
   },
   /** Path of the deck's `.pptx` (or kept version) in `dataDir` for `client.openPath`/`fileUrl`. */
@@ -418,7 +420,7 @@ export const Tools = defineService("tools", {
       describes: true,
       card: views["deck-imported"],
       description:
-        "Brings a .pptx or .potx in as a deck to update; the file itself is never written. Then matter_slides_outline it.",
+        "Brings a .pptx or .potx in as a deck to update; the file itself is never written. Answers its outline, as matter_slides_outline would.",
     },
   },
   outline: {
@@ -430,15 +432,10 @@ export const Tools = defineService("tools", {
       }),
     },
     output: Schema.Struct({
-      size: Schema.Struct({ width: Schema.Finite, height: Schema.Finite }),
-      layouts: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+      ...outlineFields,
       slides: Schema.Array(
         Schema.Struct({
-          id: Schema.String,
-          fingerprint: Schema.String,
-          title: Schema.String,
-          hidden: Schema.optionalKey(Schema.Literal(true)),
-          openComments: Schema.optionalKey(Schema.Int),
+          ...outlinedSlide,
           number: Schema.optionalKey(Schema.Int),
           layout: Schema.optionalKey(Schema.String),
           things: Schema.optionalKey(Schema.Int),

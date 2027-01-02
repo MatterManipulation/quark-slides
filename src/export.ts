@@ -30,7 +30,8 @@ interface Over<E, R> {
 }
 
 /** Writes `deck` to `path`, over a file there only with `replace`, and answers the version
- * it is: a new one unless the latest is the same. */
+ * it is: a new one unless the latest is the same, kept once the file is written, so a failed
+ * export keeps none. */
 export const exportTo = Effect.fn(function* <E = never, R = never>(
   deck: DeckRecord,
   to: { path: string } & Over<E, R>,
@@ -44,13 +45,11 @@ export const exportTo = Effect.fn(function* <E = never, R = never>(
   return yield* serial(
     Effect.gen(function* () {
       const there = yield* isThere(path);
+      if (there === "folder")
+        return yield* new ExportUnfit({
+          need: `${path} is a folder: give the path of a .pptx file to write.`,
+        });
       if (there && !to.replace) return yield* new FileExists({ path });
-      const version = yield* keepVersion(deck, {
-        reason: "export",
-        by,
-        reuse: true,
-        ...(agent ? { agent } : {}),
-      });
       yield* Effect.tryPromise({
         try: () => copyFile(deckFile(folder(deck.id)), path),
         catch: (cause) => new FileUnwritable({ path, cause }),
@@ -58,6 +57,12 @@ export const exportTo = Effect.fn(function* <E = never, R = never>(
       const info = yield* Effect.tryPromise({
         try: () => stat(path),
         catch: (cause) => new FileUnwritable({ path, cause }),
+      });
+      const version = yield* keepVersion(deck, {
+        reason: "export",
+        by,
+        reuse: true,
+        ...(agent ? { agent } : {}),
       });
       return { version: version.n, bytes: info.size };
     }),
