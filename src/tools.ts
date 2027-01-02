@@ -1,7 +1,7 @@
 // What agents call: each tool over the decks, and the one line a person approves each by.
 
 import { basename, dirname } from "node:path";
-import { type GluonRef, gluonKey } from "@matter/sdk";
+import { type GluonRef, gluonKey, QUARK_LIMITS } from "@matter/sdk";
 import {
   Call,
   callLine,
@@ -48,6 +48,7 @@ import {
   SlideChanged,
   SlideNotFound,
   SlidesUnread,
+  ThingNotFound,
 } from "./errors.js";
 import { exportPictures, exportTo } from "./export.js";
 import { HELD_DECK } from "./gluon.js";
@@ -62,7 +63,7 @@ import {
   facesOf,
   fingerprintOf,
   fingerprintsOf,
-  kindsOf,
+  flatten,
   layoutsOf,
   notesOf,
   sizeOf,
@@ -71,7 +72,7 @@ import {
   slidesOf,
   thingsOf,
 } from "./reads.js";
-import { Tools } from "./service.js";
+import { type Thing, Tools } from "./service.js";
 import {
   answerOf,
   checkSteps,
@@ -96,6 +97,23 @@ const bytesOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
 /** Who called: the agent by the name Matter gives it. */
 export const callerName = Effect.map(caller, ({ name }) => name);
+
+/** The most bytes a read answers: Matter's limit, less what it wraps an answer in. */
+const READ_MOST = QUARK_LIMITS.agentResultBytes - 1024;
+
+/** A read as Matter takes it from an agent's call: past its limit, without what groups hold. */
+const fitting = <A extends { readonly things: readonly Thing[]; readonly next: string }>(
+  answer: A,
+) =>
+  !answer.things.some(({ things }) => things) || bytesOf(answer) <= READ_MOST
+    ? answer
+    : {
+        ...answer,
+        things: answer.things.map(({ things, ...thing }) =>
+          things ? { ...thing, holds: things.length } : thing,
+        ),
+        next: `Too much for one answer, so what groups hold is left out: read each with \`group\`, its id. ${answer.next}`,
+      };
 
 /** Attaches the deck's gluon to an agent's tool call so Matter shows it under the reply. */
 const attachDeck = (id: string) => Call.attach({ gluon: { kind: HELD_DECK, id } });
@@ -273,11 +291,13 @@ export const makeTools = (open: Open, pages: Pages) => {
     slide,
     full,
     lines,
+    group,
   }: {
     deck: string;
     slide: string;
     full?: boolean;
     lines?: boolean;
+    group?: string;
   }) {
     const { serial } = yield* SlidesLibrary;
     const deck = yield* find(ref);
@@ -291,22 +311,25 @@ export const makeTools = (open: Open, pages: Pages) => {
           layout?.kind === "handle"
             ? ask(live.host, [{ op: "readLayout", layout: layout.handle }])[0]
             : undefined;
-        const things = thingsOf(live.host, found.handle, {
+        const all = thingsOf(live.host, found.handle, {
           measures: true,
           ...(full ? { full } : {}),
           ...(lines ? { lines } : {}),
         });
+        const one = group === undefined ? undefined : flatten(all).find(({ id }) => id === group);
+        if (group !== undefined && !one) return yield* new ThingNotFound({ thing: group });
+        const things = one ? (one.things ?? [one]) : all;
         const notes = notesOf(live.host, found.handle);
-        return {
+        return fitting({
           fingerprint: fingerprintOf(live.store.package, found.id) ?? "",
           number: found.number,
           layout: layoutName?.kind === "layout" ? layoutName.layout.name : "",
           things,
           ...(notes ? { notes } : {}),
-          next: things.some((thing) => thing.overflows)
+          next: flatten(things).some((thing) => thing.overflows)
             ? "Text overflows its box, or will in PowerPoint: shorten it or give the box more room, then look."
             : "Change it with matter_slides_edit, giving this fingerprint in read.",
-        };
+        });
       }),
     );
   });
@@ -333,13 +356,15 @@ export const makeTools = (open: Open, pages: Pages) => {
         );
         if (!svg) return yield* new SlideNotFound({ slide });
         yield* keepPictures(svg.files);
+        const things = flatten(thingsOf(live.host, found.handle, { measures: true }));
         return {
           ...svg,
           number: found.number,
           fingerprint: fingerprintOf(live.store.package, found.id) ?? "",
-          placeheld: kindsOf(live.host, found.handle).some((kind) => PLACEHELD.has(kind)),
-          overflowing: thingsOf(live.host, found.handle, { measures: true }).flatMap(
-            ({ id, overflows }) => (overflows ? [{ id, overflows }] : []),
+          placeheld: things.some(({ type }) => PLACEHELD.has(type)),
+          missing: things.flatMap(({ id, missing }) => (missing ? [`thing ${id}`] : [])),
+          overflowing: things.flatMap(({ id, overflows }) =>
+            overflows ? [{ id, overflows }] : [],
           ),
         };
       }),
@@ -350,12 +375,15 @@ export const makeTools = (open: Open, pages: Pages) => {
     const placeholders = painted.placeheld
       ? " Charts, diagrams and media show as placeholders here; PowerPoint draws them."
       : "";
+    const missing = painted.missing.length
+      ? ` The picture file is missing for ${painted.missing.join(", ")}: give it one with replacePicture.`
+      : "";
     return {
       deck: deck.id,
       slide,
       number: painted.number,
       fingerprint: painted.fingerprint,
-      summary: `Slide ${painted.number} of ${deck.name}.${placeholders}${overflowNote(painted.overflowing)}`,
+      summary: `Slide ${painted.number} of ${deck.name}.${placeholders}${missing}${overflowNote(painted.overflowing)}`,
     };
   });
 
@@ -440,7 +468,7 @@ export const makeTools = (open: Open, pages: Pages) => {
           flagged ??= changed.flatMap((id) => {
             const slide = slideById(live.host, id);
             const things = slide
-              ? thingsOf(live.host, slide.handle, { measures: true }).flatMap((thing) =>
+              ? flatten(thingsOf(live.host, slide.handle, { measures: true })).flatMap((thing) =>
                   thing.overflows ? [thing.id] : [],
                 )
               : [];

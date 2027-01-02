@@ -21,6 +21,7 @@ import {
   intAttr,
   path,
   presentationInfo,
+  relTarget,
   shapeTreeOf,
   xmlPartOf,
   type Element,
@@ -393,6 +394,8 @@ export function readShape(ctx: PlanContext, ref: Parameters<typeof targetOf>[1])
   const box = slideBox(ctx, at, shapeTreeOf(ctx.batch.pkg, at.part));
   const ph = path(at.el, 'p:nvSpPr', 'p:nvPr', 'p:ph') ?? path(nvPrOf(at.el), 'p:ph');
   const type = shapeType(at.el);
+  const embed = type === 'image' && attr(path(at.el, 'p:blipFill', 'a:blip'), 'r:embed');
+  const { pkg } = ctx.batch;
   const shape: AutomationShapeRead = {
     id: at.shapeId,
     name: attr(cNvPr, 'name') ?? '',
@@ -418,6 +421,7 @@ export function readShape(ctx: PlanContext, ref: Parameters<typeof targetOf>[1])
         }
       : null,
     parentGroup: at.parent.kind === 'grpSp' ? shapeHandle(ctx, at.owner, at.parent) : null,
+    ...(embed && !pkg.parts.has(relTarget(pkg, at.part, embed) ?? '') ? { missing: true } : {}),
   };
   return { kind: 'shape', shape };
 }
