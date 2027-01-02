@@ -5,7 +5,7 @@
 
 import { apply, invert, type LayoutItem, type Matrix } from '../layout/index.ts';
 import type { ImageCrop } from '../contracts/index.ts';
-import { STORED_PIXELS_STYLE, SVG_NS } from '../output/index.ts';
+import { boxAttrs, STORED_PIXELS_STYLE, SVG_NS } from '../output/index.ts';
 import { MAX_PAD, usableCrop } from './picture-commands.ts';
 
 /** A crop handle, or `move` for a drag on the image. */
@@ -104,31 +104,24 @@ export function cropOverlay(
     const image = set(doc.createElementNS(SVG_NS, 'image'), {
       class: 'pptx-surface__crop-image',
       href: url,
-      x: img.x,
-      y: img.y,
-      width: img.w,
-      height: img.h,
+      ...boxAttrs(img.x, img.y, img.w, img.h),
       preserveAspectRatio: 'none',
       // The stored pixels, as paint draws them (`STORED_PIXELS_STYLE`).
       style: STORED_PIXELS_STYLE,
-      'clip-path': `url(#${id})`,
     });
-    g.append(clipPath, image);
+    // On a group: a scale of the image's own (`boxAttrs`) would scale its clip too.
+    const clipped = set(doc.createElementNS(SVG_NS, 'g'), { 'clip-path': `url(#${id})` });
+    clipped.append(image);
+    g.append(clipPath, clipped);
   }
   g.append(
     set(doc.createElementNS(SVG_NS, 'rect'), {
       class: 'pptx-surface__crop-extent',
-      x: img.x,
-      y: img.y,
-      width: img.w,
-      height: img.h,
-      'stroke-width': px,
+      ...boxAttrs(img.x, img.y, img.w, img.h, { 'stroke-width': px }),
     }),
     set(doc.createElementNS(SVG_NS, 'rect'), {
       class: 'pptx-surface__outline',
-      width: cx,
-      height: Math.max(cy, 1),
-      'stroke-width': px,
+      ...boxAttrs(0, 0, cx, Math.max(cy, 1), { 'stroke-width': px }),
     })
   );
   // The crop handles: an L at each corner and a bar on each edge, inside the frame.

@@ -65,6 +65,11 @@ const named = (e: PptxEditorInstance, name: string): LayoutItem =>
   items(e).find((i) => i.element.name === name)!;
 const slideXml = (e: PptxEditorInstance): string =>
   serializeXmlPart(xmlPartOf(e.session!.store.package, e.session!.info.slides[0].partName)!);
+/** Where a round handle stands. */
+const placeOf = (handle: Element): { x: number; y: number } => {
+  const [, x, y] = /^translate\((\S+) (\S+)\)$/.exec(handle.getAttribute('transform')!)!;
+  return { x: Number(x), y: Number(y) };
+};
 const near = (a: { x: number; y: number }, b: { x: number; y: number }, tol = 50): boolean =>
   Math.abs(a.x - b.x) <= tol && Math.abs(a.y - b.y) <= tol;
 const endsOf = (e: PptxEditorInstance, name: string) => lineEnds(named(e, name))!;
@@ -685,7 +690,7 @@ describe('elbow segment drags', () => {
       n.getAttribute('class')?.includes('handle-hit')
     );
     for (const h of hits) {
-      const at = { x: Number(h.getAttribute('cx')), y: Number(h.getAttribute('cy')) };
+      const at = placeOf(h);
       for (const end of [ends.start, ends.end])
         expect(Math.hypot(at.x - end.x, at.y - end.y)).toBeGreaterThanOrEqual(16 * px);
     }
@@ -710,7 +715,7 @@ describe('elbow segment drags', () => {
     const hits = nodes.filter((n) => n.getAttribute('class')?.includes('handle-hit'));
     expect(hits).toHaveLength(3);
     // The first handle is on the curve, not at the elbow middle (2 in, 1 in) off the curve.
-    const at = { x: Number(hits[0].getAttribute('cx')), y: Number(hits[0].getAttribute('cy')) };
+    const at = placeOf(hits[0]);
     expect(near(at, { x: 2 * IN, y: IN }, 0.05 * IN)).toBe(false);
     if (item.kind !== 'shape') throw new Error('kind');
     const [m, c] = item.geometry.paths[0].commands;

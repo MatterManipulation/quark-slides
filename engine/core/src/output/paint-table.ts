@@ -6,7 +6,7 @@ import type { ResolvedLine } from '../cascade/index.ts';
 import type { CellLayout, TableLayout } from '../layout/index.ts';
 import { fillPaint, strokeAttrs, type PaintContext } from './paint-fill.ts';
 import { paintText, textShows, type Shows } from './paint-text.ts';
-import { num, svg } from './svg.ts';
+import { boxAttrs, boxData, moveAttr, num, svg } from './svg.ts';
 
 function edge(
   doc: Document,
@@ -83,9 +83,8 @@ export function paintTable(
   const bg = fillPaint(background, table.width, table.height, ctx);
   if (bg.paint !== 'none')
     out.push(
-      svg(doc, 'rect', {
-        width: num(table.width),
-        height: num(table.height),
+      svg(doc, 'path', {
+        d: boxData(0, 0, table.width, table.height),
         fill: bg.paint,
         'fill-opacity': bg.opacity < 1 ? num(bg.opacity) : undefined,
         'shape-rendering': 'crispEdges',
@@ -99,10 +98,7 @@ export function paintTable(
     if (c.cell.fill.type === 'solid') {
       out.push(
         svg(doc, 'rect', {
-          x: num(c.x),
-          y: num(c.y),
-          width: num(c.width),
-          height: num(c.height),
+          ...boxAttrs(c.x, c.y, c.width, c.height),
           fill: fill.paint,
           'fill-opacity': fill.opacity < 1 ? num(fill.opacity) : undefined,
           'shape-rendering': 'crispEdges',
@@ -112,10 +108,9 @@ export function paintTable(
     }
     // Gradients and pictures fill the cell's own box.
     out.push(
-      svg(doc, 'g', { transform: `translate(${num(c.x)} ${num(c.y)})` }, [
-        svg(doc, 'rect', {
-          width: num(c.width),
-          height: num(c.height),
+      svg(doc, 'g', { transform: moveAttr(c.x, c.y) }, [
+        svg(doc, 'path', {
+          d: boxData(0, 0, c.width, c.height),
           fill: fill.paint,
           'fill-opacity': fill.opacity < 1 ? num(fill.opacity) : undefined,
           'shape-rendering': 'crispEdges',

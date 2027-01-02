@@ -42,7 +42,9 @@ Fix a typo, move a box or put the slides in order. Click a thing to select it: t
 
 Undo takes back only what you did. When an agent changed the same thing since, it says so and leaves it.
 
-On a phone held upright, the slides are a strip under the slide, and comments and versions open under it. Held sideways, or in a short window, the slides are a narrow rail beside the slide, which gets all the height. The zoom and the speaker notes are then in the deck's row, and notes, comments and versions open beside the slide.
+On a phone the slides are the page, under each other. Tap one to have it alone, tap its words to edit them, and swipe to the next. The bar presents, and asks the deck's agent for a change in your words. Everything else is behind the "…", and comments and versions are the page beside.
+
+In a narrow window the slides are a strip under the slide, and comments and versions open under it. In a short one they are a narrow rail beside the slide, which gets all the height. The zoom and the speaker notes are then in the deck's row, and notes, comments and versions open beside the slide.
 
 ## Present it, or take it to PowerPoint
 

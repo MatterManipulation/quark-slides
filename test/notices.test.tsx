@@ -9,6 +9,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { openStore } from "../engine/core/src/automation/commands/open-store.ts";
 import { createStoreAutomationHost } from "../engine/core/src/automation/server-host.ts";
+import { resolveSlide } from "../engine/core/src/cascade/index.ts";
 import { collaborationPort } from "../engine/core/src/editor/modules.ts";
 import { presentationInfo, readPptx } from "../engine/core/src/store/index.ts";
 import type { CommentRecord, HandoffRecord } from "../src/model.js";
@@ -18,7 +19,7 @@ import { Dismissable, FLEETING_MS } from "../ui/Dismissable.js";
 import { UNHEARD_MS, useUnheard } from "../ui/HandOff.js";
 import type { OpenDeck } from "../ui/open-deck.js";
 import { DeckReplica, UNDO_REFUSED } from "../ui/replica.js";
-import { thingBoxes } from "../ui/use-deck.js";
+import { drawingIdOf, thingBoxes } from "../ui/use-deck.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -156,6 +157,38 @@ it("a comment's dot sits on its thing inside a scaled group in a group", async (
   const pin = container.querySelector<HTMLElement>(".slides-pin");
   expect([pin?.style.left, pin?.style.top]).toEqual(["350px", "150px"]);
   await act(async () => root.unmount());
+});
+
+it("a comment on what is selected is on it in a group too, and on a group itself", async () => {
+  const file = readFileSync(join(import.meta.dirname, "../assets/blank.pptx"));
+  const parsed = readPptx(new Uint8Array(file));
+  if (!parsed.ok) throw new Error("blank deck failed to parse");
+  const store = openStore(parsed.pkg);
+  const dot = (left: number) => ({
+    op: "addShape" as const,
+    container: { result: 0 },
+    shape: { kind: "geometric" as const, geometry: "rect" },
+    box: { left, top: 100, width: 100, height: 100 },
+  });
+  const done = createStoreAutomationHost(store).execute({
+    operations: [
+      { op: "addSlide" },
+      dot(100),
+      dot(300),
+      { op: "group", shapes: [{ result: 1 }, { result: 2 }] },
+    ],
+  });
+  if (!done.ok) throw new Error(JSON.stringify(done.results));
+  const group = resolveSlide(store.package, 0)?.elements.find((el) => el.kind === "group");
+  if (group?.kind !== "group") throw new Error("no group");
+  const [inner] = group.children;
+  if (!inner) throw new Error("an empty group");
+  const ids = [group, inner].map((el) => drawingIdOf(store.package, 0, el.nodeId));
+  expect(ids).toEqual([expect.any(String), inner.drawingId]);
+  // Each has its place, so its pin is on it and not in the slide's corner.
+  const boxes = thingBoxes(store.package, 0);
+  expect(boxes.get(ids[0] ?? "")).toMatchObject({ x: group.xfrm.x, y: group.xfrm.y });
+  expect(boxes.has(ids[1] ?? "")).toBe(true);
 });
 
 it("a hand-off nobody picks up says so after a while, and one picked up never does", async () => {

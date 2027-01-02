@@ -145,7 +145,13 @@ describe('the placeholder chrome', () => {
       (p) => p.getAttribute('class') === 'pptx-surface__placeholder-outline'
     );
     expect(outlines.length).toBe(2);
-    expect(outlines[1]!.getAttribute('stroke-dasharray')).toBe(`${PX} ${2 * PX}`);
+    // One pixel wide, a pixel on and two off, under the scale of a box this wide (`boxAttrs`).
+    const wide = outlines[1]!;
+    const scale = Number(/^scale\((\d+)\)$/.exec(wide.getAttribute('transform')!)![1]);
+    const lengths = (name: string) =>
+      wide.getAttribute(name)!.split(' ').map((v) => Number(v) * scale);
+    expect(lengths('stroke-width')).toEqual([PX]);
+    expect(lengths('stroke-dasharray')).toEqual([PX, 2 * PX]);
     expect(buttons(parts)).toEqual(['table', 'chart', 'picture']);
     // A placeholder with text shows nothing, and view mode shows nothing.
     const filled = await open(title() + placeholder(3, '<p:ph idx="1"/>', 'Text'));

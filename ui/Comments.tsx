@@ -14,7 +14,8 @@ import {
 import { useState } from "react";
 import type { CommentRecord, HeldGluons, Region } from "../src/model.js";
 import { Decks } from "../src/service.js";
-import type { SlideBox } from "./Stage.js";
+import { useDraft } from "./hand/drafts.js";
+import { cutAtStage, type SlideBox } from "./Stage.js";
 
 /** Where a comment points on its slide, in points. */
 export type Anchor = { readonly thing: string } | { readonly region: Region } | null;
@@ -35,6 +36,7 @@ export function Comments({
   draft,
   startLabel,
   onPick,
+  onShow,
   onStart,
   onCancel,
 }: {
@@ -47,10 +49,11 @@ export function Comments({
   /** What a new comment goes on, as `+` names it: the selected thing, or the slide. */
   startLabel: string;
   onPick(comment: CommentRecord | undefined, step?: 1 | -1): void;
+  /** Goes to the slide a comment is on, where the comments are a page of their own. */
+  onShow?(comment: CommentRecord): void;
   onStart(): void;
   onCancel(): void;
 }) {
-  const commenting = useCall(Decks.comment);
   const [showResolved, setShowResolved] = useState(false);
   const sorted = [...comments].sort(
     (a, b) =>
@@ -67,24 +70,28 @@ export function Comments({
         <span className="slides-panel-count">
           {open.length === 0 ? "No open comments" : `${open.length} open`}
         </span>
-        <Tooltip label="Previous comment">
-          <Button
-            size="xs"
-            aria-label="Previous comment"
-            icon={<Icon name="chevronUp" />}
-            disabled={open.length === 0}
-            onClick={() => onPick(open[(at <= 0 ? open.length : at) - 1], -1)}
-          />
-        </Tooltip>
-        <Tooltip label="Next comment">
-          <Button
-            size="xs"
-            aria-label="Next comment"
-            icon={<Icon name="chevronDown" />}
-            disabled={open.length === 0}
-            onClick={() => onPick(open[(at + 1) % open.length], 1)}
-          />
-        </Tooltip>
+        {!onShow && (
+          <>
+            <Tooltip label="Previous comment">
+              <Button
+                size="xs"
+                aria-label="Previous comment"
+                icon={<Icon name="chevronUp" />}
+                disabled={open.length === 0}
+                onClick={() => onPick(open[(at <= 0 ? open.length : at) - 1], -1)}
+              />
+            </Tooltip>
+            <Tooltip label="Next comment">
+              <Button
+                size="xs"
+                aria-label="Next comment"
+                icon={<Icon name="chevronDown" />}
+                disabled={open.length === 0}
+                onClick={() => onPick(open[(at + 1) % open.length], 1)}
+              />
+            </Tooltip>
+          </>
+        )}
         <Tooltip label={startLabel}>
           <Button
             size="xs"
@@ -95,31 +102,7 @@ export function Comments({
           />
         </Tooltip>
       </div>
-      {draft && (
-        <Writing
-          label={
-            draft.anchor === null
-              ? "On the slide"
-              : "thing" in draft.anchor
-                ? "On what is selected"
-                : "On the part you marked"
-          }
-          busy={commenting.busy}
-          problem={commenting.problem}
-          onCancel={onCancel}
-          onSend={async (body) => {
-            const made = await commenting.run({
-              deck,
-              slide: draft.slide,
-              body,
-              ...(draft.anchor && "thing" in draft.anchor ? { thing: draft.anchor.thing } : {}),
-              ...(draft.anchor && "region" in draft.anchor ? { region: draft.anchor.region } : {}),
-            });
-            if (made.ok) onCancel();
-            return made.ok;
-          }}
-        />
-      )}
+      {draft && <Drafting deck={deck} draft={draft} close={onCancel} />}
       {shown.length === 0 && !draft ? (
         <ListState className="slides-panel-empty">
           Select something on the slide, or mark a part of it, and comment for the agent.
@@ -133,6 +116,7 @@ export function Comments({
               number={numbers.get(comment.slide)}
               picked={comment.id === picked}
               onPick={() => onPick(comment)}
+              onShow={onShow && (() => onShow(comment))}
             />
           ))}
         </ol>
@@ -151,22 +135,67 @@ export function Comments({
   );
 }
 
+/** The comment `draft` starts being written, until it is sent or dropped. */
+export function Drafting({
+  deck,
+  draft: { slide, anchor },
+  kept,
+  close,
+}: {
+  deck: string;
+  draft: Draft;
+  kept?: Kept;
+  close(): void;
+}) {
+  const commenting = useCall(Decks.comment);
+  return (
+    <Writing
+      label={
+        anchor === null
+          ? "On the slide"
+          : "thing" in anchor
+            ? "On what is selected"
+            : "On the part you marked"
+      }
+      busy={commenting.busy}
+      problem={commenting.problem}
+      kept={kept}
+      onCancel={close}
+      onSend={async (body) => {
+        const made = await commenting.run({ deck, slide, body, ...anchor });
+        if (made.ok) close();
+        return made.ok;
+      }}
+    />
+  );
+}
+
 function CommentCard({
   comment,
   number,
   picked,
   onPick,
+  onShow,
 }: {
   comment: CommentRecord;
   number: number | undefined;
   picked: boolean;
   onPick(): void;
+  onShow: (() => void) | undefined;
 }) {
   const now = useNow();
   const replying = useCall(Decks.reply);
   const resolving = useCall(Decks.setCommentStatus);
-  const [writing, setWriting] = useState(false);
+  const reply = useDraft(`reply/${comment.id}`);
+  const [writing, setWriting] = useState(onShow !== undefined && reply[0] !== "");
   const at = Date.parse(comment.at);
+  const whose = (
+    <span className="slides-comment-by">
+      {byWhom(comment.by)}
+      {Number.isFinite(at) && <time dateTime={comment.at}> · {relativeTime(at, now)}</time>}
+      {onShow && ` · ${number === undefined ? "A deleted slide" : `Slide ${number}`}`}
+    </span>
+  );
   return (
     <li
       className="slides-comment"
@@ -176,18 +205,22 @@ function CommentCard({
       <button
         type="button"
         className="slides-comment-open"
-        onClick={onPick}
+        onClick={() => {
+          onPick();
+          if (number !== undefined) onShow?.();
+        }}
         aria-current={picked || undefined}
       >
-        <span className="slides-comment-where">
-          {number === undefined ? "A deleted slide" : `Slide ${number}`}
-          {comment.thing ? " · a thing on it" : comment.region ? " · a part of it" : ""}
-        </span>
+        {onShow ? (
+          whose
+        ) : (
+          <span className="slides-comment-where">
+            {number === undefined ? "A deleted slide" : `Slide ${number}`}
+            {comment.thing ? " · a thing on it" : comment.region ? " · a part of it" : ""}
+          </span>
+        )}
         <span className="slides-comment-body">{comment.body}</span>
-        <span className="slides-comment-by">
-          {byWhom(comment.by)}
-          {Number.isFinite(at) && <time dateTime={comment.at}> · {relativeTime(at, now)}</time>}
-        </span>
+        {!onShow && whose}
       </button>
       {comment.gluons && comment.gluons.length > 0 && <CommentGluons gluons={comment.gluons} />}
       {comment.replies.length > 0 && (
@@ -200,7 +233,7 @@ function CommentCard({
           ))}
         </ol>
       )}
-      {picked && (
+      {(picked || onShow) && (
         <div className="slides-comment-acts">
           {writing ? (
             <Writing
@@ -208,6 +241,7 @@ function CommentCard({
               verb="Reply"
               busy={replying.busy}
               problem={replying.problem}
+              kept={onShow && reply}
               onCancel={() => setWriting(false)}
               onSend={async (body) => {
                 const made = await replying.run({ comment: comment.id, body });
@@ -273,6 +307,9 @@ export function CommentGluons({ gluons }: { gluons: HeldGluons }) {
 /** Who wrote: the person is "You". */
 const byWhom = (by: string) => (by === "person" ? "You" : by);
 
+/** The words of a comment, and how to write them, kept outside the field they are written in. */
+type Kept = ReturnType<typeof useDraft> | undefined;
+
 /** A comment or a reply being written: Enter with Cmd or Ctrl, or the button, sends it. A
  * reply's button says it, so its field's name isn't said above it too. */
 export function Writing({
@@ -280,6 +317,7 @@ export function Writing({
   verb = "Comment",
   busy,
   problem,
+  kept,
   onSend,
   onCancel,
 }: {
@@ -288,10 +326,13 @@ export function Writing({
   verb?: "Comment" | "Reply";
   busy: boolean;
   problem: { message: string; guidance?: string } | undefined;
+  /** In the hand: what is typed outlasts this, until it is sent or Cancel lets it go. */
+  kept?: Kept;
   onSend(body: string): Promise<boolean>;
   onCancel(): void;
 }) {
-  const [body, setBody] = useState("");
+  const own = useState("");
+  const [body, setBody] = kept ?? own;
   const send = async () => {
     if (body.trim() && (await onSend(body.trim()))) setBody("");
   };
@@ -315,7 +356,14 @@ export function Writing({
       />
       <ProblemNotice problem={problem} />
       <div className="slides-writing-acts">
-        <Button size="xs" variant="ghost" onClick={onCancel}>
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={() => {
+            setBody("");
+            onCancel();
+          }}
+        >
           Cancel
         </Button>
         <Button
@@ -354,7 +402,7 @@ export function Pins({
 }) {
   const scale = box.points;
   return (
-    <>
+    <div className="slides-pins" style={cutAtStage(box)}>
       {marked && (
         <span
           className="slides-pin-region"
@@ -405,6 +453,6 @@ export function Pins({
           </span>
         );
       })}
-    </>
+    </div>
   );
 }

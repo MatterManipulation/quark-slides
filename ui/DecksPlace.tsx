@@ -21,7 +21,11 @@ import {
   useActionMenu,
   useCompact,
   useFinger,
+  useInHand,
   useNow,
+  useSidebar,
+  WindowActions,
+  WindowDock,
 } from "@matter/ui";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { type DeckRecord, UNTITLED } from "../src/model.js";
@@ -42,9 +46,11 @@ const TEMPLATE_FILES = { title: "Choose a template", extensions: ["pptx", "potx"
 
 /** Every deck of every computer that runs Slides at this window's source, the window's own
  * first, each newest first: a picture of its first slide, its name, when it changed and how
- * many comments wait. A .pptx dropped anywhere on the window comes in as a deck. */
-export function DecksPlace({ client, params }: Props) {
-  const navigate = useNavigate<typeof views>();
+ * many comments wait. A .pptx dropped anywhere on the window comes in as a deck. In the hand
+ * New deck is the bar's, and the other ways in the head's "…". */
+export function DecksPlace({ client, params }: Omit<Props, "close">) {
+  const navigate = usePick();
+  const hand = useInHand();
   const everywhere = useEverywhere(Decks.state);
   const creating = useCall(Decks.createDeck);
   const importing = useCall(Decks.importFile);
@@ -123,9 +129,44 @@ export function DecksPlace({ client, params }: Props) {
     </div>
   );
 
+  // A computer with no deck has nothing to list, unless none has.
+  const listed = hand
+    ? everywhere.filter((each) => each.read.state !== "ready" || each.read.value.decks.length > 0)
+    : everywhere;
+
   return (
     <div className="slides-decks" {...dropping.handlers}>
       {dropping.shown}
+      {hand && (
+        <>
+          <WindowActions
+            more={[
+              [
+                {
+                  label: "Import a deck…",
+                  icon: "folder",
+                  busy: importing.busy,
+                  onSelect: () => void importFile(),
+                },
+                {
+                  label: "New from a template…",
+                  icon: "file",
+                  onSelect: () => void fromTemplate(),
+                },
+              ],
+            ]}
+          />
+          <WindowDock
+            label="Decks"
+            lead={{
+              label: "New deck",
+              icon: "add",
+              busy: creating.busy,
+              onSelect: () => void create(),
+            }}
+          />
+        </>
+      )}
       <div className="slides-decks-body">
         <Dismissable
           className="slides-decks-problem"
@@ -139,17 +180,21 @@ export function DecksPlace({ client, params }: Props) {
             {finger || compact
               ? "Import a .pptx, or ask an agent for a deck"
               : "Drop a .pptx here, or ask an agent for a deck"}
-            {ways}
+            {!hand && ways}
             <RunOn />
           </ListState>
         ) : (
           <>
-            <div className="slides-decks-head">
-              <h2 className="slides-decks-title">Decks</h2>
+            {hand ? (
               <RunOn />
-              {ways}
-            </div>
-            <OnEach of={everywhere} level={3}>
+            ) : (
+              <div className="slides-decks-head">
+                <h2 className="slides-decks-title">Decks</h2>
+                <RunOn />
+                {ways}
+              </div>
+            )}
+            <OnEach of={listed} level={3}>
               {(computer) => (
                 <ComputerDecks
                   decks={computer.value.decks}
@@ -164,6 +209,16 @@ export function DecksPlace({ client, params }: Props) {
       </div>
     </div>
   );
+}
+
+/** Goes to a place from the decks: in the hand its page comes over them. */
+function usePick() {
+  const navigate = useNavigate<typeof views>();
+  const { picked } = useSidebar();
+  return ((...to: Parameters<typeof navigate>) => {
+    navigate(...to);
+    if (to[0] !== "decks") picked();
+  }) as typeof navigate;
 }
 
 /** One computer's decks, drawn on that computer: opening, renaming, exporting and deleting
@@ -181,7 +236,7 @@ function ComputerDecks({
    * another computer's decks, whose large cover pictures come from that computer's backend. */
   client: Props["client"] | undefined;
 }) {
-  const navigate = useNavigate<typeof views>();
+  const navigate = usePick();
   const renaming = useCall(Decks.rename);
   const removing = useCall(Decks.remove);
   const exporter = useExportDeck(client, fileName, !useHere());
@@ -250,6 +305,7 @@ function DeckCard({
 }) {
   const [editing, setEditing] = useState(false);
   const [asking, setAsking] = useState(false);
+  const hand = useInHand();
   const menu = useActionMenu({ disabled: editing });
   const changed = deck.updatedAt ?? deck.versions.at(-1)?.at ?? deck.at;
   const at = Date.parse(changed);
@@ -301,20 +357,24 @@ function DeckCard({
             </Tooltip>
           )}
         </span>
-        <Tooltip label={`Options for ${deck.name}`}>
-          <Button
-            {...menu.button}
-            size="xs"
-            className="slides-deck-more"
-            icon={<Icon name="more" />}
-            aria-label={`Options for ${deck.name}`}
-            active={menu.open}
-          />
-        </Tooltip>
+        {/* In the hand a hold opens it, and the open deck's own "…" has the same. */}
+        {!hand && (
+          <Tooltip label={`Options for ${deck.name}`}>
+            <Button
+              {...menu.button}
+              size="xs"
+              className="slides-deck-more"
+              icon={<Icon name="more" />}
+              aria-label={`Options for ${deck.name}`}
+              active={menu.open}
+            />
+          </Tooltip>
+        )}
       </div>
       <ActionMenu
         menu={menu}
         label={`Options for ${deck.name}`}
+        name={deck.name}
         groups={[
           [
             { label: "Open", icon: "read", onSelect: open },

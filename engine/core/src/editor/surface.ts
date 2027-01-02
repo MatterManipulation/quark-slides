@@ -3,7 +3,7 @@
 import { SlidePainter, type AltTextPort } from '../output/index.ts';
 import type { LayoutItem, SlideLayout } from '../layout/index.ts';
 import type { EditorSelection, ImageCrop, TransformItem } from '../contracts/index.ts';
-import { SVG_NS } from '../output/index.ts';
+import { boxAttrs, svg, SVG_NS } from '../output/index.ts';
 import { ghostBullet } from './surface-ghost.ts';
 import { caretAt, linkedAt, linkedAtPoint, pointAt, textFrameMatrix } from './surface-geometry.ts';
 
@@ -401,9 +401,8 @@ export class SlideSurface {
     const scopeItem = scope ? itemById(layout, scope) : undefined;
     if (scopeItem) {
       // The entered group's box, dashed.
-      const g = boxOutline(doc, scopeItem, px);
+      const g = boxOutline(doc, scopeItem, px, [px * 2, px * 2]);
       g.firstElementChild?.setAttribute('class', 'pptx-surface__group-outline');
-      g.firstElementChild?.setAttribute('stroke-dasharray', `${px * 2} ${px * 2}`);
       parts.push(g);
     }
     const selected = ids.map((id) => itemById(layout, id)).filter((i): i is LayoutItem => !!i);
@@ -428,12 +427,12 @@ export class SlideSurface {
         parts.push(commonOutline(doc, selected, px));
       parts.push(...selected.map((item) => memberOutline(doc, item, px)));
     }
-    for (const item of line || selected.length > 1 ? [] : selected) {
-      const g = boxOutline(doc, item, px * (sel.kind === 'text' ? 1 : 1.5));
-      if (sel.kind === 'text')
-        g.firstElementChild?.setAttribute('stroke-dasharray', `${px * 4} ${px * 3}`);
-      parts.push(g);
-    }
+    for (const item of line || selected.length > 1 ? [] : selected)
+      parts.push(
+        sel.kind === 'text'
+          ? boxOutline(doc, item, px, [px * 4, px * 3])
+          : boxOutline(doc, item, px * 1.5)
+      );
     // Handles show while text is edited too, so a text box can be resized without leaving it.
     if (sel.kind !== 'none' && !crop && !this.editor.readOnly()) {
       const label = (key: string): string => this.editor.label(key);
@@ -448,14 +447,9 @@ export class SlideSurface {
     parts.push(...guideElements(doc, this.#drag.guides, px));
     if (this.#marquee) {
       const { start: a, at: b } = this.#marquee;
-      const r = doc.createElementNS(ns, 'rect');
-      r.setAttribute('class', 'pptx-surface__marquee');
-      r.setAttribute('x', String(Math.min(a.x, b.x)));
-      r.setAttribute('y', String(Math.min(a.y, b.y)));
-      r.setAttribute('width', String(Math.abs(b.x - a.x)));
-      r.setAttribute('height', String(Math.abs(b.y - a.y)));
-      r.setAttribute('stroke-width', String(px));
-      parts.push(r);
+      const [x, y] = [Math.min(a.x, b.x), Math.min(a.y, b.y)];
+      const box = boxAttrs(x, y, Math.abs(b.x - a.x), Math.abs(b.y - a.y), { 'stroke-width': px });
+      parts.push(svg(doc, 'rect', { class: 'pptx-surface__marquee', ...box }));
     }
     parts.push(...cellsOverlay(doc, layout, sel), ...this.#tableChrome.elements(doc, layout));
     if (sel.kind === 'text') {

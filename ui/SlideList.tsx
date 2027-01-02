@@ -1,4 +1,12 @@
-import { ActionMenu, Button, Icon, Tooltip, useActionMenu, useSidebar } from "@matter/ui";
+import {
+  ActionMenu,
+  Button,
+  Icon,
+  type MenuGroups,
+  Tooltip,
+  useActionMenu,
+  useSidebar,
+} from "@matter/ui";
 import {
   type DragEvent,
   type KeyboardEvent,
@@ -193,6 +201,38 @@ export function SlideList({
   );
 }
 
+/** What a slide's menu does, wherever it opens: Duplicate and Delete. */
+export const slideGroups = ({
+  many,
+  only,
+  onDuplicate,
+  onDelete,
+}: {
+  many: boolean;
+  /** Deleting would leave the deck no slide. */
+  only: boolean;
+  onDuplicate(): void;
+  onDelete(): void;
+}) =>
+  [
+    [
+      {
+        label: many ? "Duplicate slides" : "Duplicate slide",
+        icon: "copy",
+        onSelect: onDuplicate,
+      },
+    ],
+    [
+      {
+        label: many ? "Delete slides" : "Delete slide",
+        icon: "delete",
+        danger: true,
+        onSelect: onDelete,
+        ...(only ? { disabled: "A deck keeps one slide" } : {}),
+      },
+    ],
+  ] satisfies MenuGroups;
+
 /** A slide's button in the list, with its menu: Duplicate and Delete, for the selection it is
  * in or it alone, from a right click, the Menu key, or the More button the current slide shows. */
 function SlideButton({
@@ -237,33 +277,19 @@ function SlideButton({
       <ActionMenu
         menu={menu}
         label={`Options for ${what}`}
-        groups={[
-          [
-            {
-              label: many ? "Duplicate slides" : "Duplicate slide",
-              icon: "copy",
-              onSelect: onDuplicate,
-            },
-          ],
-          [
-            {
-              label: many ? "Delete slides" : "Delete slide",
-              icon: "delete",
-              danger: true,
-              onSelect: onDelete,
-              ...(only || (many && selected.length >= 0 && false)
-                ? { disabled: "A deck keeps one slide" }
-                : {}),
-            },
-          ],
-        ]}
+        groups={slideGroups({
+          many,
+          only,
+          onDuplicate,
+          onDelete,
+        })}
       />
     </>
   );
 }
 
 /** A slide's picture, the editor's own thumbnail, painted again as the slide changes. */
-function Thumbnail({
+export function Thumbnail({
   open,
   index,
   id,

@@ -1,5 +1,6 @@
-import { ActionMenu, Button, Tooltip, useActionMenu, useFinger } from "@matter/ui";
+import { ActionMenu, Button, Tooltip, useActionMenu, useFinger, useInHand } from "@matter/ui";
 import {
+  type CSSProperties,
   type ReactNode,
   type PointerEvent as ReactPointerEvent,
   useEffect,
@@ -10,6 +11,7 @@ import {
 } from "react";
 import type { EditorSnapshot } from "../engine/core/src/contracts/index.ts";
 import type { Region } from "../src/model.js";
+import { followFinger } from "./hand/finger.js";
 import { MinusIcon, PlusIcon } from "./icons.js";
 import type { OpenDeck } from "./open-deck.js";
 
@@ -68,7 +70,7 @@ export function Stage({
   /** Comment mode: a press marks a point, a drag a region. */
   drawing: boolean;
   onRegion(region: Region): void;
-  /** Where the slide is drawn, each time that changes: what is drawn beside it takes its size. */
+  /** How large the slide is drawn, each time that changes: what is drawn beside it is as large. */
   onBox?(box: { readonly width: number; readonly height: number } | undefined): void;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -82,6 +84,11 @@ export function Stage({
     open.editor.attach(at);
     return () => open.editor.detach();
   }, [open]);
+
+  const hand = useInHand();
+  useEffect(() => {
+    if (hand && host.current) return followFinger(host.current, open.editor);
+  }, [hand, open]);
 
   useEffect(() => {
     open.editor.setMode(readOnly ? "view" : "edit");
@@ -101,7 +108,7 @@ export function Stage({
     return () => at.removeEventListener("keydown", filter, true);
   }, [open]);
 
-  // Where the slide is drawn, in the stage's own pixels, as it moves and is zoomed.
+  // Where the slide is drawn, in the stage's own pixels, as it moves, is zoomed and scrolls.
   useEffect(() => {
     const at = host.current;
     if (!at) return;
@@ -114,8 +121,8 @@ export function Stage({
         const stage = at.getBoundingClientRect();
         const rect = slide.getBoundingClientRect();
         const next = {
-          left: rect.left - stage.left + at.scrollLeft,
-          top: rect.top - stage.top + at.scrollTop,
+          left: rect.left - stage.left,
+          top: rect.top - stage.top,
           width: rect.width,
           height: rect.height,
         };
@@ -132,6 +139,7 @@ export function Stage({
     measure();
     const resized = new ResizeObserver(measure);
     resized.observe(at);
+    at.addEventListener("scroll", measure);
     const watched = new MutationObserver(measure);
     watched.observe(at, {
       childList: true,
@@ -142,12 +150,17 @@ export function Stage({
     return () => {
       cancelAnimationFrame(frame);
       resized.disconnect();
+      at.removeEventListener("scroll", measure);
       watched.disconnect();
     };
   }, [open]);
 
-  const told = useEffectEvent((at: typeof box) => onBox?.(at));
-  useEffect(() => told(box), [box]);
+  const { width, height } = box ?? {};
+  const told = useEffectEvent((size: Parameters<NonNullable<typeof onBox>>[0]) => onBox?.(size));
+  useEffect(
+    () => told(width !== undefined && height !== undefined ? { width, height } : undefined),
+    [width, height],
+  );
 
   const slideWidth = snapshot.slideWidth / EMU_PER_POINT;
   const slideHeight = snapshot.slideHeight / EMU_PER_POINT;
@@ -159,6 +172,7 @@ export function Stage({
         className="slides-surface"
         data-drawing={drawing || undefined}
         data-fit={snapshot.fitZoom || undefined}
+        data-selected={snapshot.selection.kind === "none" ? undefined : snapshot.selection.kind}
       />
       {box && (
         <div
@@ -171,6 +185,7 @@ export function Stage({
               width={slideWidth}
               height={slideHeight}
               scale={box.width / slideWidth}
+              style={cutAtStage(box)}
               onRegion={onRegion}
             />
           )}
@@ -190,6 +205,13 @@ export interface SlideBox {
   readonly points: number;
 }
 
+/** Cuts what is marked on the slide where the slide is scrolled out, at the stage's top and left:
+ * the deck's row and the slide list are there. */
+export const cutAtStage = ({ left, top }: Pick<SlideBox, "left" | "top">) =>
+  left < 0 || top < 0
+    ? { clipPath: `inset(${Math.max(0, -top)}px -100vmax -100vmax ${Math.max(0, -left)}px)` }
+    : undefined;
+
 const MIN_REGION = 6;
 
 /** A press marks a small region; a drag the region it covers. In points from the slide's top
@@ -198,11 +220,13 @@ function RegionDrawer({
   width,
   height,
   scale,
+  style,
   onRegion,
 }: {
   width: number;
   height: number;
   scale: number;
+  style: CSSProperties | undefined;
   onRegion(region: Region): void;
 }) {
   const [from, setFrom] = useState<{ x: number; y: number }>();
@@ -218,6 +242,7 @@ function RegionDrawer({
   return (
     <div
       className="slides-drawer"
+      style={style}
       role="presentation"
       onPointerDown={(event) => {
         event.currentTarget.setPointerCapture(event.pointerId);

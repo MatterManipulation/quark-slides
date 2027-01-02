@@ -11,7 +11,7 @@ import {
   type ResolvedFill,
   type Rgba,
 } from '../cascade/index.ts';
-import { Defs, num, svg } from './svg.ts';
+import { boxAttrs, Defs, moveAttr, num, svg } from './svg.ts';
 
 type LinearFill = Extract<ResolvedFill, { type: 'linear' }>;
 type PathFill = Extract<ResolvedFill, { type: 'path' }>;
@@ -367,7 +367,7 @@ export function rectGradient(
       });
     return [
       // The base hides antialiasing seams between the trapezoids.
-      svg(doc, 'rect', { width: num(w), height: num(h), fill: paint(last) }),
+      svg(doc, 'rect', { ...boxAttrs(0, 0, w, h), fill: paint(last) }),
       poly(
         [
           [x0, y0],
@@ -407,10 +407,7 @@ export function rectGradient(
       ...(r > l && b > t
         ? [
             svg(doc, 'rect', {
-              x: num(l),
-              y: num(t),
-              width: num(r - l),
-              height: num(b - t),
+              ...boxAttrs(l, t, r - l, b - t),
               fill: paint(first),
             }),
           ]
@@ -502,7 +499,7 @@ export function shapeGradient(
     return plan.map(({ scale, color }) =>
       svg(doc, 'use', {
         href: `#${pathId}`,
-        transform: `translate(${num(cx)} ${num(cy)}) scale(${fine(scale)}) translate(${num(-cx)} ${num(-cy)})`,
+        transform: `${moveAttr(cx, cy)} scale(${fine(scale)}) ${moveAttr(-cx, -cy)}`,
         fill: paint(color),
       })
     );

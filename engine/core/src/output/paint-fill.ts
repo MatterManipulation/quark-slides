@@ -23,7 +23,7 @@ import {
 import { ALIGN_POINTS, blipColorSteps } from './effect-transforms.ts';
 import { circleGradient, linearGradient, rectGradient, shapeGradient } from './paint-gradient.ts';
 import { PATTERN_PIXEL, patternBitmap } from './preset-patterns.ts';
-import { Defs, matrixParts, num, svg } from './svg.ts';
+import { boxAttrs, Defs, matrixParts, moveAttr, num, svg } from './svg.ts';
 import { paintBudgets } from './paint-budgets.ts';
 
 /** Resolves a picture fill's relationship id to a displayable URL (never a remote fetch). */
@@ -132,24 +132,28 @@ export function pictureRect(
  */
 export const STORED_PIXELS_STYLE = 'image-orientation: none';
 
-/** Build the SVG image element for a picture fill over a `w`×`h` box, cropped by srcRect. */
+/**
+ * Build the SVG image element for a picture fill over a `w`×`h` box, cropped by srcRect.
+ * `inViewport`: the box is the viewport it is drawn in.
+ */
 export function pictureImage(
   doc: Document,
   defs: Defs,
   fill: Extract<ResolvedFill, { type: 'picture' }>,
   url: string,
   w: number,
-  h: number
+  h: number,
+  inViewport = false
 ): SVGElement {
   const r = pictureRect(fill, w, h);
+  const whole = r.x === 0 && r.y === 0 && r.width === w && r.height === h;
   const filter = blipFilter(doc, defs, fill.effects);
   const alpha = pictureAlpha(fill);
   return svg(doc, 'image', {
     href: url,
-    x: num(r.x),
-    y: num(r.y),
-    width: num(r.width),
-    height: num(r.height),
+    ...(inViewport && whole
+      ? { width: '100%', height: '100%' }
+      : boxAttrs(r.x, r.y, r.width, r.height)),
     preserveAspectRatio: 'none',
     // The browser decodes the picture off the frame: a slide of large pictures never holds
     // a frame for seconds, and each picture shows when it is decoded.
@@ -442,20 +446,18 @@ function tileImage(
   mx: boolean,
   my: boolean
 ): SVGElement {
+  // A mirrored tile is the image turned about the far edge of its cell.
+  const mirrored = (): Record<string, string> => {
+    const { transform, ...box } = boxAttrs(0, 0, tw, th);
+    const turn = `${moveAttr(x + (mx ? 2 * tw : 0), y + (my ? 2 * th : 0))} scale(${mx ? -1 : 1} ${my ? -1 : 1})`;
+    return { ...box, transform: transform ? `${turn} ${transform}` : turn };
+  };
   return svg(doc, 'image', {
     href: url,
-    x: mx || my ? undefined : num(x),
-    y: mx || my ? undefined : num(y),
-    width: num(tw),
-    height: num(th),
+    ...(mx || my ? mirrored() : boxAttrs(x, y, tw, th)),
     preserveAspectRatio: 'none',
     decoding: 'async',
     style: STORED_PIXELS_STYLE,
-    // A mirrored tile is the image turned about the far edge of its cell.
-    transform:
-      mx || my
-        ? `translate(${num(x + (mx ? 2 * tw : 0))} ${num(y + (my ? 2 * th : 0))}) scale(${mx ? -1 : 1} ${my ? -1 : 1})`
-        : undefined,
   });
 }
 

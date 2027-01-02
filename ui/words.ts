@@ -45,6 +45,9 @@ const WORDS: Readonly<Record<string, string>> = {
 export const translate = (key: string, params?: Record<string, string | number>): string => {
   const words = WORDS[key];
   if (words === undefined) return "";
+  // A finger taps.
+  if (key.startsWith("canvas.prompts.") && globalThis.matchMedia?.("(pointer: coarse)").matches)
+    return words.replace(/^Click/, "Tap");
   return words.replace(/\{(\w+)\}/g, (_, name: string) => String(params?.[name] ?? ""));
 };
 

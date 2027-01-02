@@ -1,4 +1,12 @@
-import { Button, Icon, Tooltip, usePopover } from "@matter/ui";
+import {
+  Button,
+  Icon,
+  ModalBackdrop,
+  ModalPanel,
+  Tooltip,
+  useInHand,
+  usePopover,
+} from "@matter/ui";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { EditorCommand, EditorSnapshot } from "../engine/core/src/contracts/index.ts";
 import { BoldIcon, ColourIcon, ItalicIcon, LargerIcon, PictureIcon, SmallerIcon } from "./icons.js";
@@ -17,10 +25,10 @@ export function turnedBox(thing: { x: number; y: number; cx: number; cy: number;
 
 /** How far above the selection the bar floats, in pixels. */
 const GAP = 8;
+/** How tall the bar is, at most. */
+const HEIGHT = 40;
 
-/** The person's light formatting, floating over what is selected: bold, italic, a size step,
- * a colour of the deck's theme, and for a selected thing Duplicate, Delete and, for a picture,
- * Replace picture. Nothing else: the agent does the rest. */
+/** The person's light formatting, floating over what is selected (`FormatActs`). */
 export function FormatBar({
   open,
   snapshot,
@@ -32,24 +40,15 @@ export function FormatBar({
   box: SlideBox;
   replacePicture(): void;
 }) {
-  const { selection, geometry, format } = snapshot;
+  const { selection, geometry } = snapshot;
   if (selection.kind !== "text" && selection.kind !== "shapes") return null;
   if (!geometry) return null;
-  const run = (command: EditorCommand) => {
-    open.editor.exec(command);
-    open.editor.focus();
-  };
   const scale = box.points / EMU_PER_POINT;
   const seen = turnedBox(geometry);
-  const left = Math.max(0, Math.min(box.width - 40, seen.x * scale));
+  // Beside what is selected, and never past the stage's top or left where that is scrolled out.
+  const left = Math.max(0, -box.left, Math.min(box.width - 40, seen.x * scale));
   const top = seen.y * scale;
   const below = top < 56;
-  const hasText = format !== null;
-  const picture = !!snapshot.image;
-  // At a collapsed caret outside a word (at an edge, in space, or in an empty paragraph) the
-  // engine arms the format for what you type next; inside a word it formats the word immediately.
-  const arming = format?.caretScope === "next";
-  const named = (label: string) => (arming ? `${label}, for what you type next` : label);
   return (
     <div
       className="slides-format"
@@ -58,10 +57,43 @@ export function FormatBar({
       data-below={below || undefined}
       style={{
         left,
-        top: below ? (seen.y + seen.cy) * scale + GAP : top - GAP,
+        top: below
+          ? Math.max((seen.y + seen.cy) * scale + GAP, -box.top)
+          : Math.max(top - GAP, HEIGHT - box.top),
       }}
       onPointerDown={(event) => event.preventDefault()}
     >
+      <FormatActs open={open} snapshot={snapshot} replacePicture={replacePicture} />
+    </div>
+  );
+}
+
+/** What the person does to what is selected: bold, italic, a size step, a colour of the deck's
+ * theme, and for a selected thing Duplicate, Delete and, for a picture, Replace picture. Nothing
+ * else: the agent does the rest. */
+export function FormatActs({
+  open,
+  snapshot,
+  replacePicture,
+}: {
+  open: OpenDeck;
+  snapshot: EditorSnapshot;
+  replacePicture(): void;
+}) {
+  const hand = useInHand();
+  const { selection, format } = snapshot;
+  const run = (command: EditorCommand) => {
+    open.editor.exec(command);
+    open.editor.focus();
+  };
+  const hasText = format !== null;
+  const picture = !!snapshot.image;
+  // At a collapsed caret outside a word (at an edge, in space, or in an empty paragraph) the
+  // engine arms the format for what you type next; inside a word it formats the word immediately.
+  const arming = format?.caretScope === "next";
+  const named = (label: string) => (arming ? `${label}, for what you type next` : label);
+  return (
+    <>
       {hasText && (
         <>
           <Tooltip label={named("Bold")}>
@@ -92,9 +124,11 @@ export function FormatBar({
               onClick={() => run({ type: "stepFontSize", direction: -1 })}
             />
           </Tooltip>
-          <span className="slides-format-size" role="status" aria-label="Text size">
-            {format?.fontSize ? `${Math.round(format.fontSize * 10) / 10}` : "–"}
-          </span>
+          {!hand && (
+            <span className="slides-format-size" role="status" aria-label="Text size">
+              {format?.fontSize ? `${Math.round(format.fontSize * 10) / 10}` : "–"}
+            </span>
+          )}
           <Tooltip label={named("Larger text")}>
             <Button
               size="xs"
@@ -108,7 +142,7 @@ export function FormatBar({
       )}
       {selection.kind === "shapes" && (
         <>
-          {hasText && <span className="slides-format-rule" aria-hidden="true" />}
+          {hasText && !hand && <span className="slides-format-rule" aria-hidden="true" />}
           {picture && (
             <Tooltip label="Replace picture">
               <Button
@@ -137,7 +171,7 @@ export function FormatBar({
           </Tooltip>
         </>
       )}
-    </div>
+    </>
   );
 }
 
@@ -188,6 +222,7 @@ function Colours({
   run(command: EditorCommand): void;
   label: string;
 }) {
+  const hand = useInHand();
   const [shown, setShown] = useState(false);
   const [place, setPlace] = useState<{ left: number; top: number }>();
   const wrap = useRef<HTMLSpanElement>(null);
@@ -195,7 +230,7 @@ function Colours({
   const panel = useRef<HTMLDivElement>(null);
   usePopover(
     [button, panel],
-    shown,
+    shown && !hand,
     () => setShown(false),
     () => {
       setShown(false);
@@ -233,6 +268,42 @@ function Colours({
   }, [shown]);
   const rows = snapshot.themeColors;
   const now = snapshot.format?.color?.toLowerCase();
+  const grid = (
+    <>
+      {rows.map((row) => (
+        <div key={row.map((swatch) => swatch.color).join(" ")} className="slides-colour-row">
+          {row.map((swatch) => (
+            <button
+              key={`${swatch.slot}-${swatch.shift}`}
+              type="button"
+              role="menuitem"
+              className="slides-colour"
+              aria-label={
+                swatch.shift === 0
+                  ? swatch.slot
+                  : `${swatch.slot}, ${swatch.shift > 0 ? "lighter" : "darker"} ${Math.abs(swatch.shift)}%`
+              }
+              data-chosen={swatch.color.toLowerCase() === now || undefined}
+              style={{ background: swatch.color }}
+              onClick={() => {
+                setShown(false);
+                run({
+                  type: "setTextColor",
+                  color: {
+                    theme: swatch.slot,
+                    ...(swatch.shift ? { shift: swatch.shift } : {}),
+                  },
+                });
+              }}
+            />
+          ))}
+        </div>
+      ))}
+      {rows.length === 0 && (
+        <span className="slides-colour-none">This deck has no theme colours.</span>
+      )}
+    </>
+  );
   return (
     <span ref={wrap} className="slides-colour-at">
       <Tooltip label={label}>
@@ -246,7 +317,14 @@ function Colours({
           onClick={() => setShown((open) => !open)}
         />
       </Tooltip>
-      {shown && (
+      {shown && hand && (
+        <ModalBackdrop onClose={() => setShown(false)}>
+          <ModalPanel width="narrow" className="slides-colours-sheet" aria-label={label}>
+            {grid}
+          </ModalPanel>
+        </ModalBackdrop>
+      )}
+      {shown && !hand && (
         <div
           ref={panel}
           className="slides-colours"
@@ -254,38 +332,7 @@ function Colours({
           aria-label="Text colour"
           style={place ? { left: place.left, top: place.top } : undefined}
         >
-          {rows.map((row) => (
-            <div key={row.map((swatch) => swatch.color).join(" ")} className="slides-colour-row">
-              {row.map((swatch) => (
-                <button
-                  key={`${swatch.slot}-${swatch.shift}`}
-                  type="button"
-                  role="menuitem"
-                  className="slides-colour"
-                  aria-label={
-                    swatch.shift === 0
-                      ? swatch.slot
-                      : `${swatch.slot}, ${swatch.shift > 0 ? "lighter" : "darker"} ${Math.abs(swatch.shift)}%`
-                  }
-                  data-chosen={swatch.color.toLowerCase() === now || undefined}
-                  style={{ background: swatch.color }}
-                  onClick={() => {
-                    setShown(false);
-                    run({
-                      type: "setTextColor",
-                      color: {
-                        theme: swatch.slot,
-                        ...(swatch.shift ? { shift: swatch.shift } : {}),
-                      },
-                    });
-                  }}
-                />
-              ))}
-            </div>
-          ))}
-          {rows.length === 0 && (
-            <span className="slides-colour-none">This deck has no theme colours.</span>
-          )}
+          {grid}
         </div>
       )}
     </span>

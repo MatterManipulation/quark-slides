@@ -7,7 +7,7 @@
 
 import type { LayoutItem, SlideLayout } from '../layout/index.ts';
 import type { EditorCommand, EditorSelection } from '../contracts/index.ts';
-import { SVG_NS } from '../output/index.ts';
+import { boxAttrs, moveAttr, svg, SVG_NS } from '../output/index.ts';
 import { ICON_PATHS } from './icon-paths.ts';
 import {
   CHART_PLACEHOLDERS,
@@ -98,15 +98,9 @@ export class PlaceholderChrome {
       // The placeholder being typed in shows the caret and its own outline instead.
       if (id === editing) continue;
       const { x, y, cx, cy } = item.element.xfrm;
-      const box = doc.createElementNS(SVG_NS, 'rect');
-      box.setAttribute('class', 'pptx-surface__placeholder-outline');
-      box.setAttribute('x', String(x));
-      box.setAttribute('y', String(y));
-      box.setAttribute('width', String(cx));
-      box.setAttribute('height', String(cy));
-      box.setAttribute('stroke-width', String(px));
-      box.setAttribute('stroke-dasharray', `${px} ${2 * px}`);
-      parts.push(box);
+      const line = { 'stroke-width': px, 'stroke-dasharray': [px, 2 * px] };
+      const box = boxAttrs(x, y, cx, cy, line);
+      parts.push(svg(doc, 'rect', { class: 'pptx-surface__placeholder-outline', ...box }));
       // Insert controls must not cover another selected object or its text caret.
       // Keep the outline so the empty placeholder remains discoverable.
       if (
@@ -146,7 +140,7 @@ export class PlaceholderChrome {
     g.setAttribute('data-placeholder-insert', `${id}|${insert}`);
     // Pointer chrome: keyboard users insert from the Insert menu, which fills the placeholder too.
     g.setAttribute('aria-hidden', 'true');
-    g.setAttribute('transform', `translate(${x} ${y})`);
+    g.setAttribute('transform', moveAttr(x, y));
     const title = doc.createElementNS(SVG_NS, 'title');
     title.textContent = this.host.label(INSERT_LABELS[insert]);
     const box = doc.createElementNS(SVG_NS, 'rect');

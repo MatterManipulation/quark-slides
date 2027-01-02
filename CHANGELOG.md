@@ -1,5 +1,22 @@
 # Changes
 
+## 0.4.0
+
+- On a phone the slides are the page: under each other at the screen's full width, with a deck's name, comments and everything else in the head and the bar. The toolbar, the zoom, the notes and the strip of small slides are gone from it.
+- Tap a slide to have it alone: tap words to edit them where they are, with bold, italic, size and colour in the bar, swipe to the next slide, pinch to look closer. A swipe no longer moves what is under the finger.
+- Ask for a change from the bar: your words go to the agent that made the deck, as a comment on the slide you are at, handed over at once.
+- A long deck stays light on a phone: only the slides near the screen are drawn.
+- Presenting on a phone fills the screen with the slide. A swipe up shows its speaker notes, and Back ends it.
+- The decks on a phone are two covers across with New deck in the bar. Hold one for its menu; importing and templates are behind the "…". Back brings them back where you left them.
+- On a phone a comment, the speaker notes and a deck's new name are written in a sheet over the slide, and comments and versions are a page of their own. A tap on a comment goes to its slide, a tap on a version compares it, and the bar there keeps a version under a name you give it.
+- An empty title or text box says "Tap to add title" under a finger.
+- What you type on a phone isn't lost: a comment, a reply or a request you leave with Back is there when you come back to it, until you send it or press Cancel.
+- Hold a slide on a phone for Move up and Move down.
+- On a phone's sharp screen a slide is whole to its right edge: its background, wide pictures and tables no longer stop short of it, and page numbers, logos, handles and comment marks there stand where they belong.
+- A part marked on a slide you have zoomed and scrolled is the part you drew, and the comment marks and the format bar stay with the slide as it scrolls.
+- A comment on what is selected is on it when it is in a group, or is a group. It went to the whole slide, and an agent's comment on a group had its dot in the slide's corner.
+- On an iPhone, Back, Matter's mark, the "…" and Present answer a tap while a slide is alone, also after a pinch. A swipe from the screen's left edge goes Back from any slide.
+
 ## 0.3.0
 
 - An agent makes everyday changes to a deck from the Slides skill alone, without first reading the whole list of edit steps, which is also 40% shorter.

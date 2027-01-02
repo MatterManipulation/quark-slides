@@ -19,6 +19,7 @@ import {
   Tooltip,
   useCompact,
   useEscapeToClose,
+  useInHand,
   useSidebar,
   useWindowKeys,
 } from "@matter/ui";
@@ -43,6 +44,8 @@ import { useDeckDrop } from "./dropping.js";
 import { useExportDeck } from "./export-deck.js";
 import { FormatBar } from "./FormatBar.js";
 import { HandOff } from "./HandOff.js";
+import { begunAt, commentKey } from "./hand/drafts.js";
+import { HandDeck } from "./hand/HandDeck.js";
 import { CommentIcon, NotesIcon, PresentIcon, RedoIcon, UndoIcon } from "./icons.js";
 import { withMod } from "./keys.js";
 import { Notes } from "./Notes.js";
@@ -50,7 +53,7 @@ import type { OpenDeck } from "./open-deck.js";
 import { outbox } from "./outbox.js";
 import { compactHandOff, type Layout, nextLayout } from "./room.js";
 import { type ListedSlide, SlideList } from "./SlideList.js";
-import { Stage, ZoomMenu } from "./Stage.js";
+import { type SlideBox, Stage, ZoomMenu } from "./Stage.js";
 import { addSteps, deleteSteps, duplicateSteps, movesFrom } from "./slide-steps.js";
 import {
   drawingIdOf,
@@ -75,26 +78,55 @@ export function DeckPlace(props: Props) {
   const library = useLive(Decks.state);
   const deck = library.decks.find((each) => each.id === params.id);
   useWindowName(deck?.name);
+  // Here, which outlasts the deck its own act removes.
+  const removing = useCall(Decks.remove);
+  const { showList } = useSidebar();
+  const leave = () => {
+    showList();
+    navigate("decks", {});
+  };
+  const remove = async () => {
+    const ran = await removing.run({ deck: params.id });
+    if (ran.ok) leave();
+    return ran.ok ? undefined : ran.problem;
+  };
   if (!deck)
     return (
       <ListState className="slides-gone">
         That deck isn't in Slides.
-        <Button size="sm" onClick={() => navigate("decks", {})}>
+        <Button size="sm" onClick={leave}>
           All decks
         </Button>
       </ListState>
     );
-  return <Opening key={deck.id} {...props} deck={deck} comments={library.comments} />;
+  return (
+    <Opening
+      key={deck.id}
+      {...props}
+      deck={deck}
+      comments={library.comments}
+      remove={remove}
+      leave={leave}
+    />
+  );
 }
 
-function Opening(props: Props & { deck: DeckRecord; comments: readonly CommentRecord[] }) {
-  const navigate = useNavigate<typeof views>();
+type Removing = {
+  /** Deletes the deck and goes to the decks, or answers why it couldn't. */
+  remove(): Promise<{ message: string; guidance?: string } | undefined>;
+  /** Goes to the decks. */
+  leave(): void;
+};
+
+function Opening(
+  props: Props & Removing & { deck: DeckRecord; comments: readonly CommentRecord[] },
+) {
   const opening = useOpenDeck(props.client, props.deck.id, 0);
   if (opening.kind === "failed")
     return (
       <ListState className="slides-gone" tone="danger">
         {opening.problem.message}
-        <Button size="sm" onClick={() => navigate("decks", {})}>
+        <Button size="sm" onClick={props.leave}>
           All decks
         </Button>
       </ListState>
@@ -123,17 +155,22 @@ function Workspace({
   show,
   params,
   client,
-}: Props & {
-  deck: DeckRecord;
-  comments: readonly CommentRecord[];
-  opened: OpenDeck;
-  latest: string;
-  show: { readonly slide: string; readonly id: string } | undefined;
-}) {
+  remove,
+}: Props &
+  Removing & {
+    deck: DeckRecord;
+    comments: readonly CommentRecord[];
+    opened: OpenDeck;
+    latest: string;
+    show: { readonly slide: string; readonly id: string } | undefined;
+  }) {
   const navigate = useNavigate<typeof views>();
   const snapshot = useSnapshot(open);
   const followed = useReplica(open);
   const { revision } = open.replica;
+  const hand = useInHand();
+  const { showEndPanel } = useSidebar();
+  const renaming = useCall(Decks.rename);
   const room = useRef<HTMLDivElement>(null);
   const { layout, tight } = useLayout(room);
   const narrow = layout !== undefined && layout !== "side";
@@ -181,6 +218,7 @@ function Workspace({
   // once the deck is open, then cleared from params so `show` reuses this window by deck id.
   const asked = useRef<string | undefined>(undefined);
   useEffect(() => {
+    if (!params.slide) asked.current = undefined;
     if (snapshot.status !== "ready" || !params.slide || asked.current === params.slide) return;
     const at = ids.indexOf(params.slide);
     if (at < 0) return;
@@ -190,6 +228,7 @@ function Workspace({
   }, [snapshot.status, params.slide, ids, open, navigate, deck.id]);
 
   // A slide asked for by `matter_slides_show`: moves the open window in place.
+  const [shown, setShown] = useState<string>();
   useEffect(() => {
     if (snapshot.status !== "ready" || !show) return;
     const key = `${open.on}:${deck.id}`;
@@ -198,6 +237,7 @@ function Workspace({
     if (at < 0) return;
     consumedShow.set(key, show.id);
     open.editor.goToSlide(at);
+    setShown(show.id);
   }, [snapshot.status, show, open, deck.id, ids]);
 
   const slides: ListedSlide[] = ids.map((id, index) => ({
@@ -243,8 +283,8 @@ function Workspace({
     const next = Math.max(0, Math.min(ids.length - 1, current + step));
     if (next !== current) open.editor.goToSlide(next);
   };
-  const present = () =>
-    navigate("present", { id: deck.id, ...(currentId ? { slide: currentId } : {}) });
+  const present = (slide = currentId, as: "present" | "presenter" = "present") =>
+    navigate(as, { id: deck.id, ...(slide ? { slide } : {}) });
 
   // ---- Keys: Slides' own, the only ones -------------------------------------------------------
   const inField = (event: KeyboardEvent) => {
@@ -304,12 +344,14 @@ function Workspace({
     if (onKey(event)) event.preventDefault();
   });
   // ---- Comments ---------------------------------------------------------------------------
-  const startComment = (region?: Region) => {
-    if (!currentId) return;
-    const node = selectedNode(snapshot);
+  const startComment = (region?: Region, slide = currentId) => {
+    if (!slide) return;
+    const node = slide === currentId ? selectedNode(snapshot) : undefined;
     const thing = !region && node && pkg ? drawingIdOf(pkg, current, node) : undefined;
-    const anchor: Anchor = region ? { region } : thing ? { thing } : null;
-    setDraft({ slide: currentId, anchor });
+    // In the hand, one begun on the slide goes on where it was.
+    const begun = hand ? begunAt(commentKey(deck.id, slide))?.anchor : undefined;
+    const anchor: Anchor = region ? { region } : thing ? { thing } : (begun ?? null);
+    setDraft({ slide, anchor });
     setPanel("comments");
   };
   const pick = (comment: CommentRecord | undefined) => {
@@ -352,6 +394,157 @@ function Workspace({
     }
   };
 
+  const notesFor = (shut: boolean, setShut: (shut: boolean) => void) =>
+    currentId && (
+      <Notes
+        open={open}
+        slide={currentId}
+        index={current}
+        at={followed}
+        shut={shut}
+        setShut={setShut}
+      />
+    );
+  /** The end panel's two sides, and which shows. */
+  const tabs = (shown: Panel) => (
+    <Segmented
+      className="slides-panel-tabs"
+      label="Show"
+      value={shown}
+      options={[
+        { value: "comments", label: "Comments" },
+        { value: "versions", label: "Versions" },
+      ]}
+      onChange={(value: Panel) => setPanel(value)}
+    />
+  );
+  /** `show`, where they are a page of their own, goes back to the slide; `goHere` answers which
+   * is in sight there. */
+  const beside = (shown: Panel, show?: () => void, goHere?: () => string | undefined) =>
+    shown === "comments" ? (
+      <Comments
+        deck={deck.id}
+        comments={deckComments}
+        numbers={numbers}
+        picked={picked}
+        draft={hand ? undefined : draft}
+        startLabel={
+          thingSelected(snapshot) ? "Comment on what is selected" : "Comment on the slide"
+        }
+        onPick={pick}
+        {...(show ? { onShow: show } : {})}
+        onStart={() => {
+          setDrawing(false);
+          startComment(undefined, goHere?.());
+        }}
+        onCancel={() => {
+          setDraft(undefined);
+          setDrawing(false);
+        }}
+      />
+    ) : (
+      <Versions
+        deck={deck}
+        comparing={comparing}
+        onCompare={(version) => {
+          setComparing(version);
+          if (version !== undefined) show?.();
+        }}
+      />
+    );
+  const said = (
+    <Said
+      open={open}
+      deck={deck.id}
+      problem={problem ?? exporter.problem ?? dropping.problem}
+      notice={exporter.notice}
+      dismiss={() => {
+        setProblem(undefined);
+        exporter.dismissProblem();
+        dropping.dismiss();
+      }}
+    />
+  );
+  const over = (box: SlideBox) => (
+    <>
+      <Pins
+        comments={shownComments}
+        box={box}
+        things={things}
+        picked={picked}
+        marked={
+          draft?.slide === currentId && draft?.anchor && "region" in draft.anchor
+            ? draft.anchor.region
+            : undefined
+        }
+        onPick={(comment) => {
+          pick(comment);
+          if (hand) showEndPanel();
+        }}
+      />
+      {!drawing && !hand && (
+        <FormatBar
+          open={open}
+          snapshot={snapshot}
+          box={box}
+          replacePicture={() => void replacePicture()}
+        />
+      )}
+    </>
+  );
+
+  if (hand)
+    return (
+      <>
+        {exporter.modal}
+        <HandDeck
+          client={client}
+          deck={deck}
+          open={open}
+          snapshot={snapshot}
+          slides={slides}
+          said={said}
+          panel={(show, goHere) => {
+            const shown = panel ?? "comments";
+            return (
+              <div className="slides-panel">
+                {tabs(shown)}
+                {beside(shown, show, goHere)}
+              </div>
+            );
+          }}
+          versions={panel === "versions"}
+          shown={shown}
+          arriving={params.slide}
+          over={over}
+          drawing={drawing}
+          setDrawing={setDrawing}
+          draft={draft}
+          setDraft={setDraft}
+          comparing={comparing}
+          setComparing={setComparing}
+          notes={notesFor(false, () => {})}
+          acts={{
+            addSlide,
+            duplicate: duplicateSlides,
+            remove: removeSlides,
+            move,
+            present,
+            exportDeck,
+            rename: async (name) => {
+              setProblem(undefined);
+              const ran = await renaming.run({ deck: deck.id, name });
+              if (!ran.ok) setProblem(ran.problem);
+            },
+            removeDeck: async () => setProblem(await remove()),
+            replacePicture: () => void replacePicture(),
+            comment: startComment,
+            hearKey: onKey,
+          }}
+        />
+      </>
+    );
+
   const sidebar = (
     <SlideList
       shape={rail ? "rail" : "list"}
@@ -365,17 +558,6 @@ function Workspace({
       onDelete={removeSlides}
     />
   );
-  const notesFor = (shut: boolean, setShut: (shut: boolean) => void) =>
-    currentId && (
-      <Notes
-        open={open}
-        slide={currentId}
-        index={current}
-        at={followed}
-        shut={shut}
-        setShut={setShut}
-      />
-    );
   const endPanel =
     panel === "notes" ? (
       <div className="slides-panel" data-sheet>
@@ -397,16 +579,7 @@ function Workspace({
       panel !== undefined && (
         <div className="slides-panel" data-sheet={narrow || undefined}>
           <div className="slides-panel-top">
-            <Segmented
-              className="slides-panel-tabs"
-              label="Show"
-              value={panel}
-              options={[
-                { value: "comments", label: "Comments" },
-                { value: "versions", label: "Versions" },
-              ]}
-              onChange={(value: Panel) => setPanel(value)}
-            />
+            {tabs(panel)}
             {/* Wide, the window's title closes the panel, as every side panel in Matter; narrow, it
             is Slides' own sheet, and closes here. */}
             {narrow && (
@@ -421,29 +594,7 @@ function Workspace({
               </Tooltip>
             )}
           </div>
-          {panel === "comments" ? (
-            <Comments
-              deck={deck.id}
-              comments={deckComments}
-              numbers={numbers}
-              picked={picked}
-              draft={draft}
-              startLabel={
-                thingSelected(snapshot) ? "Comment on what is selected" : "Comment on the slide"
-              }
-              onPick={pick}
-              onStart={() => {
-                setDrawing(false);
-                startComment();
-              }}
-              onCancel={() => {
-                setDraft(undefined);
-                setDrawing(false);
-              }}
-            />
-          ) : (
-            <Versions deck={deck} comparing={comparing} onCompare={setComparing} />
-          )}
+          {beside(panel)}
         </div>
       )
     );
@@ -460,7 +611,7 @@ function Workspace({
         open={open}
         panel={panel}
         setPanel={setPanel}
-        present={present}
+        present={() => present()}
         exportDeck={exportDeck}
         exporting={exporter.busy}
         handOff={
@@ -478,17 +629,7 @@ function Workspace({
         }}
       />
       {exporter.modal}
-      <Said
-        open={open}
-        deck={deck.id}
-        problem={problem ?? exporter.problem ?? dropping.problem}
-        notice={exporter.notice}
-        dismiss={() => {
-          setProblem(undefined);
-          exporter.dismissProblem();
-          dropping.dismiss();
-        }}
-      />
+      {said}
       <div className="slides-room" data-comparing={comparing !== undefined || undefined}>
         {ids.length === 0 && snapshot.status === "ready" && (
           <ListState className="slides-room-empty">
@@ -520,30 +661,7 @@ function Workspace({
               setDrawing(false);
               startComment(region);
             }}
-            over={(box) => (
-              <>
-                <Pins
-                  comments={shownComments}
-                  box={box}
-                  things={things}
-                  picked={picked}
-                  marked={
-                    draft?.slide === currentId && draft?.anchor && "region" in draft.anchor
-                      ? draft.anchor.region
-                      : undefined
-                  }
-                  onPick={pick}
-                />
-                {!drawing && (
-                  <FormatBar
-                    open={open}
-                    snapshot={snapshot}
-                    box={box}
-                    replacePicture={() => void replacePicture()}
-                  />
-                )}
-              </>
-            )}
+            over={over}
           />
         </div>
       </div>

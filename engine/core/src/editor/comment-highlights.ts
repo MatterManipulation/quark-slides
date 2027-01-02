@@ -18,7 +18,7 @@
 
 import type { CommentThread, EditorSelection } from '../contracts/index.ts';
 import type { LayoutItem, SlideLayout } from '../layout/index.ts';
-import { SVG_NS } from '../output/index.ts';
+import { boxAttrs, svg, SVG_NS } from '../output/index.ts';
 import { findItem } from '../automation/commands/placement.ts';
 import { comparePoints } from '../automation/commands/text-model.ts';
 import { textFillAt, textFrameMatrix } from './surface-geometry.ts';
@@ -86,20 +86,17 @@ function hook(el: Element, thread: CommentThread, host: CommentHighlightHost, op
 
 /** The band of a text thread: one rectangle per line, with a rule along its foot. */
 function band(doc: Document, item: LayoutItem, anchor: TextAnchor, px: number): Element | null {
-  const [g] = selectionRects(doc, item, anchor.start, anchor.end, 'pptx-surface__comment-band');
-  if (!g) return null;
-  g.setAttribute('class', 'pptx-surface__comment-band-group');
+  const { start, end } = anchor;
   // The rule is one screen pixel high in slide units; the text frame's matrix keeps its scale
   // for a shape that is not scaled, as every shape of a slide's top level is.
-  for (const r of [...g.children]) {
-    const rule = r.cloneNode(false) as Element;
-    rule.setAttribute('class', 'pptx-surface__comment-band-rule');
-    const y = Number(r.getAttribute('y')) + Number(r.getAttribute('height')) - px;
-    rule.setAttribute('y', String(y));
-    rule.setAttribute('height', String(px));
-    r.after(rule);
-  }
-  return g;
+  const rule = (x: number, y: number, width: number, height: number): Element =>
+    svg(doc, 'rect', {
+      class: 'pptx-surface__comment-band-rule',
+      ...boxAttrs(x, y + height - px, width, px),
+    });
+  const [g] = selectionRects(doc, item, start, end, 'pptx-surface__comment-band', rule);
+  g?.setAttribute('class', 'pptx-surface__comment-band-group');
+  return g ?? null;
 }
 
 /**
@@ -117,16 +114,12 @@ function ring(doc: Document, item: LayoutItem, px: number, open: boolean): Eleme
   const g = doc.createElementNS(SVG_NS, 'g');
   g.setAttribute('class', 'pptx-surface__comment-ring-group');
   g.setAttribute('transform', `matrix(${item.matrix.join(' ')})`);
-  const rect = doc.createElementNS(SVG_NS, 'rect');
-  rect.setAttribute('class', 'pptx-surface__comment-ring');
-  rect.setAttribute('x', String(-ox));
-  rect.setAttribute('y', String(-oy));
-  rect.setAttribute('width', String(cx + 2 * ox));
-  rect.setAttribute('height', String(Math.max(cy, 1) + 2 * oy));
-  rect.setAttribute('rx', String((px * RING_RADIUS_PX) / sx));
-  rect.setAttribute('ry', String((px * RING_RADIUS_PX) / sy));
-  rect.setAttribute('stroke-width', String(((open ? 2.5 : 1.5) * px) / Math.sqrt(sx * sy)));
-  g.append(rect);
+  const box = boxAttrs(-ox, -oy, cx + 2 * ox, Math.max(cy, 1) + 2 * oy, {
+    rx: (px * RING_RADIUS_PX) / sx,
+    ry: (px * RING_RADIUS_PX) / sy,
+    'stroke-width': ((open ? 2.5 : 1.5) * px) / Math.sqrt(sx * sy),
+  });
+  g.append(svg(doc, 'rect', { class: 'pptx-surface__comment-ring', ...box }));
   return g;
 }
 
