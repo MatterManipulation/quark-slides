@@ -89,6 +89,11 @@ type Pages = Effect.Success<typeof makePages>;
 /** The kinds of thing a picture of a slide draws as a placeholder. */
 const PLACEHELD = new Set(["chart", "diagram", "ole", "media"]);
 
+/** The most bytes of outline an import answers: a tool with a card sends its answer twice, in at
+ * most 64 KiB, and a card's data is at most 32 KiB. Hundreds of slides fit. */
+const OUTLINE_MOST = 24 * 1024;
+const bytesOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+
 /** Who called: the agent by the name Matter gives it. */
 export const callerName = Effect.map(caller, ({ name }) => name);
 
@@ -215,10 +220,18 @@ export const makeTools = (open: Open, pages: Pages) => {
     const { serial } = yield* SlidesLibrary;
     const live = yield* serial(liveOf(open, deck));
     yield* attachDeck(deck.id);
+    // Deleted meanwhile, it has no outline; the import still happened.
+    const whole = yield* outline({ deck: deck.id }).pipe(
+      Effect.catchTag("DECK_NOT_FOUND", () => Effect.succeed(undefined)),
+    );
+    const listed = whole && bytesOf(whole) <= OUTLINE_MOST ? whole : undefined;
     return {
       deck: deck.id,
       slides: presentationInfo(live.store.package).slides.length,
-      next: "matter_slides_outline reads its slides.",
+      ...(listed
+        ? { outline: { size: listed.size, layouts: listed.layouts, slides: listed.slides } }
+        : {}),
+      next: listed?.next ?? "matter_slides_outline reads its slides.",
     };
   });
 
