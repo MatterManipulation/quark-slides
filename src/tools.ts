@@ -105,7 +105,7 @@ const READ_MOST = QUARK_LIMITS.agentResultBytes - 1024;
 const fitting = <A extends { readonly things: readonly Thing[]; readonly next: string }>(
   answer: A,
 ) =>
-  Buffer.byteLength(JSON.stringify(answer)) <= READ_MOST
+  !answer.things.some(({ things }) => things) || bytesOf(answer) <= READ_MOST
     ? answer
     : {
         ...answer,
