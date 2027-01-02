@@ -10,7 +10,7 @@ import { keepPictures } from "./decks.js";
 import { SlideDrawFailed, SlideNotFound } from "./errors.js";
 import { SlidesLibrary } from "./library.js";
 import { INLINE_MOST, LOOK_WIDTH, type makePages, slideSvg } from "./look.js";
-import { fingerprintOf, kindsOf, slideById, thingsOf } from "./reads.js";
+import { fingerprintOf, flatten, slideById, thingsOf } from "./reads.js";
 
 /** How wide each slide of a sheet is drawn, how many go across, and the pixels between them. */
 const SHEET_WIDTH = 640;
@@ -24,8 +24,12 @@ const PNG_MOST = 1024 * 1024;
 /** The largest picture attached: Matter refuses a whole answer past 4 MiB, in which a picture is
  * a third larger than its bytes. */
 const ATTACH_MOST = 2.5 * 1024 * 1024;
-/** The most overflowing things named: an answer's text is at most 64 KiB. */
-const OVERFLOWS_MOST = 20;
+/** The most things one note names: an answer's text is at most 64 KiB. */
+const NAMED_MOST = 20;
+const named = (things: readonly string[]) => {
+  const more = things.length - NAMED_MOST;
+  return `${things.slice(0, NAMED_MOST).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+};
 /** The kinds of thing a picture of a slide draws as a placeholder. */
 const PLACEHELD = new Set(["chart", "diagram", "ole", "media"]);
 
@@ -70,6 +74,7 @@ export const drawSlides = Effect.fn(function* (
   const painted: Painted[] = [];
   const slides: { id: string; number: number; fingerprint: string }[] = [];
   const overflowing: string[] = [];
+  const missing: string[] = [];
   let placeheld = false;
   const image = yield* Effect.gen(function* () {
     for (const [at, slide] of ids.entries()) {
@@ -87,10 +92,12 @@ export const drawSlides = Effect.fn(function* (
       painted.push(svg);
       const { id, number, handle } = found;
       slides.push({ id, number, fingerprint: fingerprintOf(pkg, id) ?? "" });
-      placeheld ||= kindsOf(host, handle).some((kind) => PLACEHELD.has(kind));
-      for (const { id: thing, overflows } of thingsOf(host, handle, { measures: true }))
-        if (overflows)
-          overflowing.push(`thing ${thing}${many ? ` of slide ${id}` : ""} (${overflows})`);
+      const on = many ? ` of slide ${id}` : "";
+      for (const thing of flatten(thingsOf(host, handle, { measures: true }))) {
+        placeheld ||= PLACEHELD.has(thing.type);
+        if (thing.missing) missing.push(`thing ${thing.id}${on}`);
+        if (thing.overflows) overflowing.push(`thing ${thing.id}${on} (${thing.overflows})`);
+      }
     }
     const [first, ...rest] = painted;
     if (!first) return yield* new SlideNotFound({ slide: "" });
@@ -98,8 +105,6 @@ export const drawSlides = Effect.fn(function* (
   }).pipe(Effect.ensuring(Effect.promise(() => rm(media, { recursive: true, force: true }))));
   if (image.length > ATTACH_MOST)
     return yield* new SlideDrawFailed({ reason: "the picture is too large to send" });
-  const more = overflowing.length - OVERFLOWS_MOST;
-  const named = `${overflowing.slice(0, OVERFLOWS_MOST).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
   return {
     part: { image, mimeType: image[0] === 0xff ? "image/jpeg" : "image/png" },
     slides,
@@ -108,8 +113,11 @@ export const drawSlides = Effect.fn(function* (
       placeheld
         ? " Charts, diagrams and media show as placeholders here; PowerPoint draws them."
         : "",
+      missing.length
+        ? ` The picture file is missing for ${named(missing)}: give it one with replacePicture.`
+        : "",
       overflowing.length
-        ? ` Text overflows ${named}, or will in PowerPoint, which may set it a little wider than this picture: shorten it or give the box more room.`
+        ? ` Text overflows ${named(overflowing)}, or will in PowerPoint, which may set it a little wider than this picture: shorten it or give the box more room.`
         : "",
     ].join(""),
   };

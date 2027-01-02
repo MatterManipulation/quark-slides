@@ -1,6 +1,6 @@
 import { type QuarkClient, useComputer, useLastingCall, useRead } from "@matter/sdk/window";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
-import { resolveSlide } from "../engine/core/src/cascade/index.ts";
+import { type ResolvedElement, resolveSlide } from "../engine/core/src/cascade/index.ts";
 import type { EditorSnapshot } from "../engine/core/src/contracts/index.ts";
 import type { FontSource } from "../engine/core/src/layout/index.ts";
 import { type PptxPackage, presentationInfo } from "../engine/core/src/store/index.ts";
@@ -191,13 +191,31 @@ export function useLane(on: string, deck: string) {
 export const slideIdsOf = (pkg: PptxPackage) =>
   presentationInfo(pkg).slides.map((slide) => slide.sldId);
 
-/** Where each thing of slide `index` is, by its `p:cNvPr/@id`, in EMU. */
+type Box = { x: number; y: number; cx: number; cy: number };
+
+/** Where each thing of slide `index` is on it, those in groups too, by its `p:cNvPr/@id`, in
+ * EMU. A group's turn or flip isn't counted, as in what agents read. */
 export const thingBoxes = (pkg: PptxPackage, index: number) => {
   const slide = resolveSlide(pkg, index);
-  const boxes = new Map<string, { x: number; y: number; cx: number; cy: number }>();
-  for (const el of slide?.elements ?? [])
-    if (el.layer === "slide" && el.drawingId)
-      boxes.set(el.drawingId, { x: el.xfrm.x, y: el.xfrm.y, cx: el.xfrm.cx, cy: el.xfrm.cy });
+  const boxes = new Map<string, Box>();
+  const visit = (elements: readonly ResolvedElement[], placed: (box: Box) => Box) => {
+    for (const el of elements) {
+      if (el.layer !== "slide") continue;
+      const box = placed(el.xfrm);
+      if (el.drawingId) boxes.set(el.drawingId, box);
+      if (el.kind !== "group") continue;
+      const { childOffset: from, childExtent: size } = el;
+      const sx = size.cx ? box.cx / size.cx : 1;
+      const sy = size.cy ? box.cy / size.cy : 1;
+      visit(el.children, ({ x, y, cx, cy }) => ({
+        x: box.x + (x - from.x) * sx,
+        y: box.y + (y - from.y) * sy,
+        cx: cx * sx,
+        cy: cy * sy,
+      }));
+    }
+  };
+  visit(slide?.elements ?? [], ({ x, y, cx, cy }) => ({ x, y, cx, cy }));
   return boxes;
 };
 
