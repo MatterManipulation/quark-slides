@@ -34,11 +34,13 @@ export function PageEdge() {
       document.removeEventListener("pointercancel", up);
     };
   }, []);
-  if (away) return null;
   return (
     <span
       ref={edge}
       className="slides-edge"
+      // Let go of, it stays on the page: come back as a finger lifts from a button, it would be
+      // something new to press, and an iPhone then takes the tap for a hover, with no click.
+      style={away ? { pointerEvents: "none" } : undefined}
       aria-hidden="true"
       onPointerDown={(event) => {
         // No mouse event follows, whose focus would take the keyboard away.

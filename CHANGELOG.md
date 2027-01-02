@@ -14,6 +14,7 @@
 - Hold a slide on a phone for Move up and Move down.
 - On a phone's sharp screen a slide is whole to its right edge: its background, wide pictures and tables no longer stop short of it, and page numbers, logos, handles and comment marks there stand where they belong.
 - A part marked on a slide you have zoomed and scrolled is the part you drew, and the comment marks and the format bar stay with the slide as it scrolls.
+- On an iPhone, Back, Matter's mark, the "…" and Present answer a tap while a slide is alone, also after a pinch. A swipe from the screen's left edge goes Back from any slide.
 
 ## 0.2.0
 

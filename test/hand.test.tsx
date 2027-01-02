@@ -548,9 +548,10 @@ it("the left edge of a slide alone is the page's, for Back, and a tap there stil
 it("the edge lets go while a finger is on the slide, so a second there pinches, until all are up", async () => {
   await inHand(deckPlace);
   await press(column()?.querySelector("button"));
-  const edge = () => host.querySelector(".slides-edge");
+  const edge = host.querySelector<HTMLElement>(".slides-edge");
+  const letsGo = () => edge?.style.pointerEvents === "none";
   const slide = host.querySelector(".slides-live .pptx-surface__stage");
-  if (!slide) throw new Error("no slide");
+  if (!edge || !slide) throw new Error("no edge over a slide");
   slide.getBoundingClientRect = () => new DOMRect(0, 0, 960, 540);
   stubPress();
   const given = vi.fn();
@@ -561,21 +562,40 @@ it("the edge lets go while a finger is on the slide, so a second there pinches, 
     });
   // The engine is given the first finger's press as the second lands: neither is a new finger.
   await finger("pointerdown", 1, slide);
-  expect(edge()).toBeNull();
+  expect(letsGo()).toBe(true);
   await finger("pointerdown", 2, slide);
   expect(given).toHaveBeenCalledTimes(2);
   await finger("pointerup", 1, slide);
-  expect(edge()).toBeNull();
+  expect(letsGo()).toBe(true);
   await finger("pointercancel", 2, slide);
-  expect(edge()).not.toBeNull();
+  expect(letsGo()).toBe(false);
 
   // Nor is a tap's, given as it lifts.
   given.mockClear();
   await finger("pointerdown", 1, slide);
-  expect(edge()).toBeNull();
+  expect(letsGo()).toBe(true);
   await finger("pointerup", 1, slide);
   expect(given).toHaveBeenCalledOnce();
-  expect(edge()).not.toBeNull();
+  expect(letsGo()).toBe(false);
+});
+
+it("a tap beside the edge, as on Back, puts nothing new on the page, which an iPhone takes for a hover", async () => {
+  await inHand(deckPlace);
+  await press(column()?.querySelector("button"));
+  const edge = host.querySelector(".slides-edge");
+  const added: Node[] = [];
+  const watched = new MutationObserver((changes) => {
+    for (const { addedNodes } of changes) added.push(...addedNodes);
+  });
+  watched.observe(document, { childList: true, subtree: true });
+  for (const type of ["pointerdown", "pointerup"])
+    await act(async () => {
+      document.body.dispatchEvent(touchOf(type, 1));
+    });
+  watched.disconnect();
+  expect(edge).not.toBeNull();
+  expect(added).toEqual([]);
+  expect(host.querySelector(".slides-edge")).toBe(edge);
 });
 
 it("a pinch that starts at the edge leaves the slide as it is, also once it lifts", async () => {
